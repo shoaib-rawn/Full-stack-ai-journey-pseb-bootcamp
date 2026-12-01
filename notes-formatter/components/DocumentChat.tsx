@@ -115,7 +115,7 @@ export default function DocumentChat({ text, open, onClose, headingRef }: {
         )}
         {visibleTurns.toReversed().map((turn, index) => (
           <div className="chat-turn" key={`${mode}-${visibleTurns.length - 1 - index}`}>
-            <p className="chat-question">{turn.question}</p>
+            <p className="chat-question" dir="auto">{turn.question}</p>
             {turn.mode === "explain" ? (
               <div className="chat-explanation">
                 <section><h3 className="chat-answer-label">Definition</h3><p className="chat-answer">{turn.explanation.definition}</p></section>
@@ -129,7 +129,7 @@ export default function DocumentChat({ text, open, onClose, headingRef }: {
                   <h3 className="chat-answer-label">{title}</h3><p>{intro}</p><ul>{steps.map((step) => <li key={step}>{step}</li>)}</ul>
                 </section>)}
               </div> : <p className="chat-answer">I can help with NotionPK uploads, styles, editing, compression, downloads, drafts and document chat. Try a question about one of those.</p>
-            ) : <p className="chat-answer">{turn.answer}</p>}
+            ) : <p className="chat-answer" dir="auto">{turn.answer}</p>}
             {(turn.mode === "document" || (turn.mode === "explain" && turn.documentNote) ? turn.sources : []).map((source, i) => (
               <details key={i}><summary>[{i + 1}] {source.label.replace(/^\[|\]$/g, "")}</summary><p>{source.excerpt}</p></details>
             ))}
