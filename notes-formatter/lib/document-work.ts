@@ -1,7 +1,7 @@
 import type { FormattedNotes } from "./notes";
 
 export const maxWorkCharacters = 60_000;
-export type WorkMode = "calculate" | "study";
+export type WorkMode = "calculate" | "study" | "order";
 export type WorkSource = { label: string; excerpt: string };
 export type WorkResult = { notes: FormattedNotes; sources: WorkSource[] };
 
@@ -9,6 +9,19 @@ type Evidence = { passage: number; quote: string };
 const evidenceFields = { passage: { type: "integer" }, quote: { type: "string" } };
 
 export const workSchemas = {
+  order: {
+    type: "object", required: ["items", "unmatched"],
+    properties: {
+      unmatched: { type: "array", items: { type: "string" } },
+      items: { type: "array", items: { type: "object", required: [
+        "label", "requested", "requestedUnit", "amount", "currency", "basis", "basisUnit", "rate", "passage", "quote",
+      ], properties: {
+        label: { type: "string" }, requested: { type: "string" }, requestedUnit: { type: "string" },
+        amount: { type: "string" }, currency: { type: "string" }, basis: { type: "string" },
+        basisUnit: { type: "string" }, rate: { type: "boolean" }, ...evidenceFields,
+      } } },
+    },
+  },
   calculate: {
     type: "object", required: ["ready", "reason", "items"],
     properties: {
@@ -57,7 +70,22 @@ function formatUnits(units: bigint) {
   return `${units < zero ? "-" : ""}${(abs / precision).toLocaleString("en-US")}${fraction ? "." + fraction : ""}`;
 }
 
-export function buildWorkResult(mode: WorkMode, output: unknown, passages: WorkSource[]): WorkResult | { clarification: string } {
+const escapePattern = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function containsNumber(text: string, amount: string) {
+  return new RegExp(`(?<![\\d.,+−-])${escapePattern(amount)}(?!\\d|[.,]\\d)`, "u").test(text);
+}
+
+function quantity(amount: string, unit: string) {
+  const normalized = unit.toLowerCase().replace(/\./g, "").trim();
+  const value = amountToUnits(amount);
+  if (value <= zero) throw new Error("Quantity must be positive");
+  if (/^(?:l|lit(?:er|re|ter)s?)$/i.test(normalized)) return { family: "volume", value: value * BigInt(1000) };
+  if (/^(?:ml|millilit(?:er|re)s?)$/i.test(normalized)) return { family: "volume", value };
+  if (/^(?:pc|pcs|piece|pieces|unit|units|)$/.test(normalized)) return { family: "count", value };
+  throw new Error("Unsupported quantity unit");
+}
+
+export function buildWorkResult(mode: WorkMode, output: unknown, passages: WorkSource[], request = ""): WorkResult | { clarification: string } {
   if (!output || typeof output !== "object") throw new Error("Invalid model output");
   const sources: WorkSource[] = [];
   const cite = (item: Evidence) => {
@@ -67,6 +95,67 @@ export function buildWorkResult(mode: WorkMode, output: unknown, passages: WorkS
     return sources.push(source);
   };
   const data = output as Record<string, unknown>;
+  if (mode === "order") {
+    if (!Array.isArray(data.items) || data.items.length > 30 || !Array.isArray(data.unmatched) || data.unmatched.length > 30 ||
+      !data.unmatched.every((item) => textValue(item, 180))) throw new Error("Invalid order");
+    const pending: string[] = [...data.unmatched];
+    const orderLines: string[] = [];
+    const seen = new Set<string>();
+    const totals = new Map<string, bigint>();
+    let proportional = false;
+    const requestText = clean(request);
+    for (const item of data.items) {
+      if (!item || !textValue(item.label, 150) || !textValue(item.requested, 32) || !textValue(item.amount, 32) ||
+        typeof item.currency !== "string" || item.currency.length > 12 || !textValue(item.basis, 32) || !textValue(item.basisUnit, 16) ||
+        typeof item.requestedUnit !== "string" || item.requestedUnit.length > 16 || typeof item.rate !== "boolean") {
+        throw new Error("Invalid order line");
+      }
+      const citation = cite(item);
+      const quote = sources[citation - 1].excerpt;
+      const currency = item.currency === "" ? "" :
+        Object.hasOwn(currencies, item.currency.toLowerCase()) ? currencies[item.currency.toLowerCase()] : undefined;
+      const requestUnit = escapePattern(item.requestedUnit.trim());
+      const requestQuantity = `${escapePattern(item.requested)}${requestUnit ? `\\s*${requestUnit}(?!\\p{L})` : ""}`;
+      if (currency === undefined || !quote.toLowerCase().includes(item.currency.toLowerCase()) || !containsNumber(quote, item.amount) ||
+        !new RegExp(`(?<![\\d.,+−-])${requestQuantity}(?!\\d|[.,]\\d)`, "iu").test(requestText)) {
+        throw new Error("Unverified order price or quantity");
+      }
+      const basisUnit = escapePattern(item.basisUnit);
+      const basisQuantity = `${escapePattern(item.basis)}\\s*${basisUnit}(?!\\p{L})`;
+      const perUnit = item.basis === "1" && item.rate && new RegExp(`(?:/|\\bper\\s+)\\s*${basisUnit}(?!\\p{L})`, "iu").test(quote);
+      if (!perUnit && !new RegExp(`(?<![\\d.,])${basisQuantity}`, "iu").test(quote)) throw new Error("Unverified catalog size");
+      const needed = quantity(item.requested, item.requestedUnit);
+      const basis = quantity(item.basis, item.basisUnit);
+      const amount = amountToUnits(item.amount);
+      if (amount < zero) throw new Error("Invalid price");
+      const label = String(item.label).trim();
+      const key = label.toLowerCase();
+      if (seen.has(key)) throw new Error("Duplicate order item");
+      seen.add(key);
+      const requestSize = `${item.requested}${item.requestedUnit ? " " + item.requestedUnit : ""}`;
+      const rate = `${currency ? currency + " " : ""}${formatUnits(amount)} / ${item.basis} ${item.basisUnit}`;
+      if (needed.family !== basis.family || (!perUnit && needed.value % basis.value !== zero)) {
+        pending.push(`${label} — requested ${requestSize}; catalog lists ${rate} [${citation}]. Confirm a matching size or pack count.`);
+        continue;
+      }
+      proportional ||= perUnit && needed.value % basis.value !== zero;
+      // Round the prorated line amount to two decimal places before adding it.
+      const divisor = basis.value * BigInt(100);
+      const lineAmount = ((amount * needed.value + divisor / BigInt(2)) / divisor) * BigInt(100);
+      totals.set(currency, (totals.get(currency) ?? zero) + lineAmount);
+      orderLines.push(`${label} — ${requestSize} · Rate ${rate} · Amount ${currency ? currency + " " : ""}${formatUnits(lineAmount)} [${citation}]`);
+    }
+    if (!orderLines.length && !pending.length) return { clarification: "Which products and quantities should I include?" };
+    const sections: FormattedNotes["sections"] = [];
+    if (orderLines.length) sections.push({ heading: "Order details", paragraphs: [], bullets: orderLines },
+      { heading: pending.length ? "Subtotal for confirmed sizes" : "Estimated total",
+        paragraphs: [...totals].map(([currency, amount]) => currency ? `${currency} ${formatUnits(amount)}` : `${formatUnits(amount)} (currency not stated)`), bullets: [] });
+    if (pending.length) sections.push({ heading: "Needs confirmation", paragraphs: [], bullets: pending });
+    sections.push({ heading: "Status", paragraphs: [proportional
+      ? "Payment unverified. Totals use proportional pricing where the catalog gives a unit rate. Confirm the price with the seller."
+      : "Payment unverified. This estimate uses the catalog prices."], bullets: [] });
+    return { sources, notes: { title: "Order estimate", sections } };
+  }
   if (mode === "calculate") {
     if (data.ready === false && textValue(data.reason, 800)) return { clarification: String(data.reason) };
     if (data.ready !== true || !Array.isArray(data.items) || !data.items.length || data.items.length > 40) throw new Error("Missing calculation inputs");
@@ -80,8 +169,7 @@ export function buildWorkResult(mode: WorkMode, output: unknown, passages: WorkS
       const amount = String(item.amount).trim();
       const rawUnit = String(item.unit).trim();
       // Reject amounts that are just substrings of a larger number.
-      const escaped = amount.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      if (!new RegExp(`(?<![\\d.,+−-])${escaped}(?!\\d|[.,]\\d)`, "u").test(quote)) throw new Error("Unverified amount");
+      if (!containsNumber(quote, amount)) throw new Error("Unverified amount");
       const normalizedUnit = currencies[rawUnit.toLowerCase()] ?? (rawUnit ? rawUnit.toUpperCase() : "");
       if (rawUnit && !quote.toLowerCase().includes(rawUnit.toLowerCase())) throw new Error("Unverified unit");
       if (unit !== undefined && unit !== normalizedUnit) throw new Error("Mixed units");

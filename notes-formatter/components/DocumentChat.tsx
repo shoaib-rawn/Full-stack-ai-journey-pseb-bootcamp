@@ -69,18 +69,18 @@ export default function DocumentChat({ text, open, onClose, headingRef, unreadab
     event.preventDefault();
     const requested = question.trim();
     const task = mode !== "document" ? undefined :
+      /\b(?:purchase|buy|order|receipt|quotation|checkout|khareed\w*|kharid\w*)\b|رسید|خرید/iu.test(requested) ? "order" :
       /\bstudy pack\b|\bexam prep(?:aration)?\b|\bexam (?:ki )?tayyari\b|امتحان کی تیاری/iu.test(requested) ? "study" :
       /\bcalculate\b|\badd up\b|\bsum (?:up|the|all)\b|\btotal (?:nikaal\w*|nikal\w*|karo)\b|جمع (?:کرو|کریں)/iu.test(requested) ? "calculate" : undefined;
     await run(task);
   }
 
   async function run(task?: WorkMode) {
-    const current = question.trim() || (task === "study" ? "Create a study pack from this document." :
-      task === "calculate" ? "Add the document's individual amounts and show the inputs." : "");
+    const current = question.trim();
     if (!current || busy) return;
     if (mode === "guide") { showGuide(current); return; }
     if (!text) return;
-    if (task === "calculate" && unreadablePages.length) {
+    if ((task === "calculate" || task === "order") && unreadablePages.length) {
       setError(`Some pages have no readable text (${unreadablePages.join(", ")}). Use a text-based copy before calculating a document total.`);
       return;
     }
@@ -162,10 +162,6 @@ export default function DocumentChat({ text, open, onClose, headingRef, unreadab
         <button type="button" aria-pressed={mode === "document"} disabled={busy || !text} onClick={() => switchMode("document")}>Work with document</button>
         <button type="button" aria-pressed={mode === "explain"} disabled={busy || !text} onClick={() => switchMode("explain")}>Explain this topic</button>
       </div>
-      {mode === "document" && <div className="document-work-actions" aria-label="Document tools">
-        <button type="button" className="note-secondary" disabled={busy} onClick={() => void run("study")}>Study pack</button>
-        <button type="button" className="note-secondary" disabled={busy} onClick={() => void run("calculate")}>Calculate total</button>
-      </div>}
       <div className="chat-turns" ref={historyRef} aria-live="polite" tabIndex={0} aria-label="Document chat messages">
         {mode === "guide" && showSteps && (
           <div className="guide-welcome">
@@ -185,11 +181,12 @@ export default function DocumentChat({ text, open, onClose, headingRef, unreadab
           historyRef.current?.scrollTo(0, 0);
         }}>View guide steps</button>}
         {mode !== "guide" && !pendingQuestion && visibleTurns.length === 0 &&
-          <p className="chat-empty">{mode === "explain" ? "Enter a topic to get a definition and examples." : "Ask a question about your document."}</p>}
+          <p className="chat-empty">{mode === "explain" ? "Enter a topic to get a definition and examples." :
+            'Ask about the document or type a request like “Make a study pack” or “I want to buy 2 liters of coconut oil. Show the price.”'}</p>}
         {pendingQuestion && (
           <div className="chat-turn">
             <p className="chat-question">{pendingQuestion}</p>
-            <p className="chat-thinking">{waitSeconds ? `Retrying in ${waitSeconds}s` : work === "calculate" ? "Checking amounts and their sources…" : work === "study"
+            <p className="chat-thinking">{waitSeconds ? `Retrying in ${waitSeconds}s` : work === "order" ? "Checking catalog prices and pack sizes…" : work === "calculate" ? "Checking amounts and their sources…" : work === "study"
               ? "Building revision notes and checking source quotes…" : mode === "explain" ? "Preparing an explanation…" : "Reading your notes…"}</p>
           </div>
         )}
@@ -209,7 +206,7 @@ export default function DocumentChat({ text, open, onClose, headingRef, unreadab
                   <h3 className="chat-answer-label">{title}</h3><p>{intro}</p><ul>{steps.map((step) => <li key={step}>{step}</li>)}</ul>
                 </section>)}
               </div> : <p className="chat-answer">I can help with NotionPK uploads, styles, editing, compression, downloads, drafts and document chat. Try a question about one of those.</p>
-            ) : turn.report ? <div className="chat-explanation document-work-result" dir="auto">
+            ) : turn.report ? <div className="chat-explanation document-work-result" data-order={turn.report.title === "Order estimate"} dir="auto">
               <h3>{turn.report.title}</h3>
               {turn.report.sections.map((section, i) => <section key={i}>
                 <h4 className="chat-answer-label">{section.heading}</h4>
@@ -218,7 +215,8 @@ export default function DocumentChat({ text, open, onClose, headingRef, unreadab
               </section>)}
               <button className="note-secondary" type="button" onClick={() => {
                 if (turn.report) void downloadReport(turn.report, turn.sources,
-                  turn.report.title === "Calculation report" ? "NotionPK-calculation.pdf" : "NotionPK-study-pack.pdf");
+                  turn.report.title === "Order estimate" ? "NotionPK-order-estimate.pdf" :
+                    turn.report.title === "Calculation report" ? "NotionPK-calculation.pdf" : "NotionPK-study-pack.pdf");
               }}>Download PDF</button>
             </div> : <>
               <p className="chat-answer" dir="auto">{turn.answer}</p>
