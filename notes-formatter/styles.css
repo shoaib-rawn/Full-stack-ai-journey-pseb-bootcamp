@@ -260,6 +260,19 @@ main:has(.chat-launcher:not([hidden])) { padding-bottom: 76px; }
 .download-dialog::backdrop { background: #211b3c70; }
 .site-header { flex-wrap: wrap; gap: 8px 16px; }
 .site-header-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+button.mobile-menu-toggle { display: none; }
+@media (max-width: 720px) {
+  .site-header { position: relative; }
+  button.mobile-menu-toggle { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; }
+  .site-header-actions {
+    position: absolute; z-index: 6; inset-block-start: calc(100% - 6px); inset-inline-end: 16px;
+    display: grid; min-width: 185px; padding: 8px; border: 1px solid var(--line);
+    border-radius: 14px; background: var(--surface); box-shadow: 0 8px 24px #30234a26;
+  }
+  .site-header-actions[data-open="false"] { visibility: hidden; }
+  .site-header-actions:has(dialog[open]) { visibility: visible; }
+  .site-header-actions > :is(a, button) { width: 100%; text-align: start; }
+}
 .vision-trigger { color: #523396; }
 .vision-dialog { position: fixed; inset: 0; margin: auto; width: min(91vw, 450px); max-height: 90svh; overflow: auto; padding: 28px clamp(20px, 5vw, 36px); border: 1px solid #e5daf7; border-radius: 22px; background: linear-gradient(150deg, #f4edff, white 60%); color: var(--ink); text-align: center; box-shadow: 0 18px 55px #25184730; }
 .vision-dialog::backdrop { background: #211b3c70; }

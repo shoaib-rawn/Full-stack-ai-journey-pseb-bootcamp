@@ -27,6 +27,8 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
   const [showingPreview, setShowingPreview] = useState(false);
   const [previewUnread, setPreviewUnread] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuToggle = useRef<HTMLButtonElement>(null);
   const chatLauncher = useRef<HTMLButtonElement>(null);
   const chatHeading = useRef<HTMLHeadingElement>(null);
 
@@ -393,9 +395,22 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
 
   return (
     <>
-  <header className="site-header">
+  <header className="site-header" onKeyDown={(event) => {
+    if (event.key === "Escape" && menuOpen && !(event.target as HTMLElement).closest("dialog")) {
+      setMenuOpen(false);
+      menuToggle.current?.focus();
+    }
+  }}>
     <a className="brand" href="./" aria-label="NotionPK home"><img className="brand-mark" src="/icon.svg" width="40" height="40" alt="" />NotionPK</a>
-    <div className="site-header-actions">
+    <button ref={menuToggle} className="note-secondary mobile-menu-toggle" type="button"
+      aria-label={menuOpen ? "Close menu" : "Open menu"} aria-expanded={menuOpen}
+      aria-controls="site-header-actions" onClick={() => setMenuOpen((open) => !open)}>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+        <path d={menuOpen ? "M6 6l12 12M18 6L6 18" : "M4 6h16M4 12h16M4 18h16"} />
+      </svg>
+    </button>
+    <div className="site-header-actions" id="site-header-actions" data-open={menuOpen}>
       <ThemeToggle />
       <MyVision />
       {accountsEnabled ? <a className="note-secondary" href="/account">{accountSignedIn ? "My notes & history" : "Sign in · My history"}</a> : <span className="demo-label">Demo</span>}
