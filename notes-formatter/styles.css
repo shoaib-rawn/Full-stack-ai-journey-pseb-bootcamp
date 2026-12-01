@@ -401,8 +401,11 @@ body { background: radial-gradient(ellipse at 45% -10%, #ebe3ff 0, transparent 4
 
 .account-topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .site-footer {
-  position: relative; border-top: 1px solid var(--line); background: var(--surface);
+  border-top: 1px solid var(--line); background: var(--surface);
   color: var(--ink); text-align: center; padding: 18px 16px;
+}
+@media (min-width: 721px) {
+  .site-header + main:has(+ .site-footer) { height: auto; min-height: max(550px, calc(100svh - 132px)); }
 }
 .site-footer small { display: block; font-size: .875rem; line-height: 1.5; }
 .site-footer strong { font-weight: 650; }
