@@ -7,6 +7,7 @@ import DocumentChat from "./DocumentChat";
 import ChatRobot from "./ChatRobot";
 import NotesEditor from "./NotesEditor";
 import DownloadNotes from "./DownloadNotes";
+import MyVision from "./MyVision";
 import { splitText } from "../lib/passages";
 import { postWithRetry, retryDelay } from "../lib/ai-retry";
 import { getFileDetails, maxDocumentUploadBytes, validateFile } from "../lib/files";
@@ -385,7 +386,10 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
     <>
   <header className="site-header">
     <a className="brand" href="./" aria-label="NotionPK home"><img className="brand-mark" src="/icon.svg" width="40" height="40" alt="" />NotionPK</a>
-    {accountsEnabled ? <a className="note-secondary" href="/account">{accountSignedIn ? "My notes & history" : "Sign in · My history"}</a> : <span className="demo-label">Demo</span>}
+    <div className="site-header-actions">
+      <MyVision />
+      {accountsEnabled ? <a className="note-secondary" href="/account">{accountSignedIn ? "My notes & history" : "Sign in · My history"}</a> : <span className="demo-label">Demo</span>}
+    </div>
   </header>
 
   <main>

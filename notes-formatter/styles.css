@@ -258,6 +258,17 @@ main:has(.chat-launcher:not([hidden])) { padding-bottom: 76px; }
 .notes-editor fieldset { display: grid; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
 .download-dialog { width: min(92vw, 520px); max-height: 88svh; overflow: auto; padding: 24px; border: 1px solid var(--line); border-radius: 16px; color: var(--ink); background: white; }
 .download-dialog::backdrop { background: #211b3c70; }
+.site-header { flex-wrap: wrap; gap: 8px 16px; }
+.site-header-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.vision-trigger { color: #523396; }
+.vision-dialog { position: fixed; inset: 0; margin: auto; width: min(91vw, 450px); max-height: 90svh; overflow: auto; padding: 28px clamp(20px, 5vw, 36px); border: 1px solid #e5daf7; border-radius: 22px; background: linear-gradient(150deg, #f4edff, white 60%); color: var(--ink); text-align: center; box-shadow: 0 18px 55px #25184730; }
+.vision-dialog::backdrop { background: #211b3c70; }
+.vision-close { position: absolute; inset: 10px 10px auto auto; }
+.vision-photo { display: block; margin: 0 auto 12px; border-radius: 50%; object-fit: cover; border: 3px solid white; box-shadow: 0 0 0 2px #d8c7f6; }
+.vision-dialog h2 { margin: 0 0 10px; font-size: 1.5rem; }
+.vision-dialog p { margin: 0 auto 14px; line-height: 1.55; }
+.vision-dialog .vision-signoff { margin-bottom: 4px; color: #523396; font-weight: 650; }
+.vision-dialog .vision-name { margin-bottom: 0; color: var(--muted); font-size: .875rem; }
 .download-dialog h2 { margin-top: 0; }
 .download-steps { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; }
 .download-steps li { padding: 5px 9px; border-radius: 999px; background: #f2eff8; font-size: .82rem; }
