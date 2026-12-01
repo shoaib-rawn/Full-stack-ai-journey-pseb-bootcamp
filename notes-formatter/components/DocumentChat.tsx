@@ -9,7 +9,7 @@ type Mode = "guide" | "document" | "explain";
 type Explanation = { definition: string; example: string; realWorldScenario: string };
 type Turn = { question: string; sources: Source[] } & (
   { mode: "document"; answer: string } |
-  { mode: "guide"; topics: ReturnType<typeof findGuideTopics> } |
+  { mode: "guide"; topics: ReturnType<typeof findGuideTopics>; reply?: string } |
   { mode: "explain"; explanation: Explanation; documentNote?: string }
 );
 
@@ -41,7 +41,13 @@ export default function DocumentChat({ text, open, onClose, headingRef }: {
   }, [open, mode, pendingQuestion, turns]);
 
   function showGuide(current: string) {
-    setTurns((previous) => [...previous, { question: current, topics: findGuideTopics(current), sources: [], mode: "guide" }]);
+    const phrase = current.trim().toLowerCase().replace(/[.!?,]+$/u, "").trim();
+    const reply = /^(thanks(?: a lot)?|thank you(?: so much)?|thx|ty)$/u.test(phrase) ? "You're welcome! 😊"
+      : /^(?:(?:bohat|bohot|bahut) )?(?:shukriya|shukria|shukriaa|شکریہ)$/u.test(phrase) ? "Khushi hui madad karke! 😊"
+      : /^(hi|hey|hello)$/u.test(phrase) ? "Hi! What would you like help with in NotionPK?"
+      : /^(salaam|salam|assalam alaikum|assalam o alaikum|السلام علیکم)$/u.test(phrase) ? "Wa alaikum assalam! NotionPK mein kis cheez ki help chahiye?"
+      : undefined;
+    setTurns((previous) => [...previous, { question: current, topics: reply ? [] : findGuideTopics(current), reply, sources: [], mode: "guide" }]);
     setQuestion("");
     setError("");
   }
@@ -124,7 +130,7 @@ export default function DocumentChat({ text, open, onClose, headingRef }: {
                 {turn.documentNote && <section><h3 className="chat-answer-label">In your document</h3><p className="chat-answer">{turn.documentNote}</p></section>}
               </div>
             ) : turn.mode === "guide" ? (
-              turn.topics.length ? <div className="chat-explanation">
+              turn.reply ? <p className="chat-answer">{turn.reply}</p> : turn.topics.length ? <div className="chat-explanation">
                 {turn.topics.map(({ title, intro, steps }) => <section key={title}>
                   <h3 className="chat-answer-label">{title}</h3><p>{intro}</p><ul>{steps.map((step) => <li key={step}>{step}</li>)}</ul>
                 </section>)}

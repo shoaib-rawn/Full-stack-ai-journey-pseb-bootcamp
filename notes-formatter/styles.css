@@ -161,9 +161,9 @@ main { height: calc(100svh - 70px); min-height: 550px; display: flex; flex-direc
 .pretty-paper #preview-content { color: var(--ink); }
 .document-chat { display: flex; flex-direction: column; align-self: stretch; min-width: 0; min-height: 24rem; padding: 16px; border: 1px solid var(--line); border-radius: 20px; background: linear-gradient(155deg, #f5f0ff, #eeedf7 65%); color: var(--ink); }
 .chat-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.chat-header h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 1rem; }
+.chat-header h2 { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
 .chat-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin-top: 10px; padding: 4px; border-radius: 12px; background: #e9e2f6; }
-.chat-modes button { min-height: 42px; border: 1px solid transparent; border-radius: 9px; background: transparent; padding: 4px 6px; color: var(--ink); font-size: .8rem; line-height: 1.25; }
+.chat-modes button { min-width: 0; min-height: 42px; border: 1px solid transparent; border-radius: 9px; background: transparent; padding: 4px 6px; color: var(--ink); font-size: .8rem; line-height: 1.25; overflow-wrap: anywhere; }
 .chat-modes button[aria-pressed="true"] { background: white; border-color: #d9cbf3; color: #402673; font-weight: 650; box-shadow: 0 1px 3px #3921681a; }
 .chat-modes button:disabled { opacity: .55; cursor: default; }
 .chat-answer-label { margin: 0 0 5px; color: #3e286c; font-size: .82rem; }
@@ -301,8 +301,9 @@ button.mobile-menu-toggle { display: none; }
   body:has(.workspace.chat-open) .site-header,
   main:has(.chat-open) > :is(.intro, .workspace-steps, .draft-shortcuts) { display: none; }
   main:has(.chat-open) { height: 100dvh; min-height: 0; padding: 0; }
-  .workspace.chat-open { max-width: none; min-height: 0; }
+  .workspace.chat-open { width: 100%; max-width: none; min-width: 0; min-height: 0; }
   .workspace.chat-open .document-chat {
+    max-width: 100%;
     min-height: 100dvh;
     padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
     border: 0;
