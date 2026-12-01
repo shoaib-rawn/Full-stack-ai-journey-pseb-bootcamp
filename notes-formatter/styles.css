@@ -385,6 +385,10 @@ body { background: radial-gradient(ellipse at 45% -10%, #ebe3ff 0, transparent 4
 .guide-step-text { display: block; color: var(--muted); font-size: .78rem; line-height: 1.35; }
 .guide-step-arrow { font-size: 1.2rem; }
 .guide-back { margin-bottom: 10px; font-size: .8rem; }
+.document-work-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.document-work-actions button { font-size: .8rem; color: var(--tint-ink); }
+.document-work-result h3 { margin: 0; font-size: 1rem; }
+.document-work-result > button { justify-self: start; }
 .paper h4, .preview-toolbar h2, .chat-answer-label { color: var(--ink); }
 .paper-meta, #preview-content, .preview-caption { color: var(--muted); }
 .status.error { color: var(--error-ink); }

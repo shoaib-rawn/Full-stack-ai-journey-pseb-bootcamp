@@ -3,6 +3,7 @@ import ChatRobot from "./ChatRobot";
 import { findPassages } from "../lib/passages";
 import { postWithRetry, retryDelay } from "../lib/ai-retry";
 import { findGuideTopics, guideTopics } from "../lib/app-guide";
+import type { WorkMode, WorkResult } from "../lib/document-work";
 
 type Source = { label: string; excerpt: string };
 type Mode = "guide" | "document" | "explain";
@@ -15,13 +16,15 @@ const guideSteps = [
   { topic: 5, title: "Save and revisit", text: "Sign in to reopen drafts and available downloads later.", icon: "M6 4h12v16l-6-4-6 4V4Z" },
 ] as const;
 type Turn = { question: string; sources: Source[] } & (
-  { mode: "document"; answer: string } |
+  { mode: "document"; answer?: string; report?: WorkResult["notes"] } |
   { mode: "guide"; topics: ReturnType<typeof findGuideTopics>; reply?: string } |
   { mode: "explain"; explanation: Explanation; documentNote?: string }
 );
 
-export default function DocumentChat({ text, open, onClose, headingRef }: {
+export default function DocumentChat({ text, open, onClose, headingRef, unreadablePages = [], saveHistory }: {
   text?: string;
+  unreadablePages?: number[];
+  saveHistory?: (blob: Blob, name: string) => Promise<string | undefined>;
   open: boolean;
   onClose: () => void;
   headingRef: RefObject<HTMLHeadingElement | null>;
@@ -34,6 +37,7 @@ export default function DocumentChat({ text, open, onClose, headingRef }: {
   const [waitSeconds, setWaitSeconds] = useState(0);
   const [pendingQuestion, setPendingQuestion] = useState("");
   const [showSteps, setShowSteps] = useState(true);
+  const [work, setWork] = useState<WorkMode | null>(null);
   const historyRef = useRef<HTMLDivElement>(null);
   const visibleTurns = turns.filter((turn) => turn.mode === mode);
 
@@ -63,10 +67,23 @@ export default function DocumentChat({ text, open, onClose, headingRef }: {
 
   async function ask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const current = question.trim();
+    const requested = question.trim();
+    const task = mode !== "document" ? undefined :
+      /\bstudy pack\b|\bexam prep(?:aration)?\b|\bexam (?:ki )?tayyari\b|امتحان کی تیاری/iu.test(requested) ? "study" :
+      /\bcalculate\b|\badd up\b|\bsum (?:up|the|all)\b|\btotal (?:nikaal\w*|nikal\w*|karo)\b|جمع (?:کرو|کریں)/iu.test(requested) ? "calculate" : undefined;
+    await run(task);
+  }
+
+  async function run(task?: WorkMode) {
+    const current = question.trim() || (task === "study" ? "Create a study pack from this document." :
+      task === "calculate" ? "Add the document's individual amounts and show the inputs." : "");
     if (!current || busy) return;
     if (mode === "guide") { showGuide(current); return; }
     if (!text) return;
+    if (task === "calculate" && unreadablePages.length) {
+      setError(`Some pages have no readable text (${unreadablePages.join(", ")}). Use a text-based copy before calculating a document total.`);
+      return;
+    }
     setError("");
     const previousTurn = visibleTurns.at(-1);
     const previousQuestion = previousTurn?.question;
@@ -75,15 +92,25 @@ export default function DocumentChat({ text, open, onClose, headingRef }: {
       ? previousTurn?.sources.length ? previousTurn.sources : findPassages(text, current, true)
       : previousQuestion ? findPassages(text, previousQuestion) : [];
     setBusy(true);
+    setWork(task ?? null);
     setPendingQuestion(current);
     try {
-      const response = await postWithRetry("/api/ask", { question: current, sources, mode, previousQuestion }, AbortSignal.timeout(260000), setWaitSeconds);
+      const response = await postWithRetry(task ? "/api/document-work" : "/api/ask",
+        task ? { question: current, text, mode: task } : { question: current, sources, mode, previousQuestion },
+        AbortSignal.timeout(260000), setWaitSeconds);
       if (response.status === 429 && !response.headers.has("X-NeatNotes-AI-Limit")) {
         throw new Error(`Gemini's usage limit is active. Try again in about ${retryDelay(response)} seconds.`);
       }
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not answer.");
-      if (mode === "explain") {
+      if (task) {
+        if (!data.notes && typeof data.clarification !== "string") throw new Error("Could not load the document task.");
+        if (task === "study" && data.notes && unreadablePages.length) data.notes.sections.unshift({
+          heading: "Document coverage", paragraphs: [`No selectable text on pages ${unreadablePages.join(", ")}. This pack covers the readable pages only.`], bullets: [],
+        });
+        setTurns((previous) => [...previous, { question: current, mode: "document", answer: data.clarification,
+          report: data.notes, sources: data.sources ?? [] }]);
+      } else if (mode === "explain") {
         const explanation = data.explanation;
         if (!explanation || ![explanation.definition, explanation.example, explanation.realWorldScenario].every((value) => typeof value === "string" && value.trim())) {
           throw new Error("Could not load the explanation.");
@@ -99,7 +126,28 @@ export default function DocumentChat({ text, open, onClose, headingRef }: {
     } finally {
       setPendingQuestion("");
       setWaitSeconds(0);
+      setWork(null);
       setBusy(false);
+    }
+  }
+
+  async function downloadReport(report: WorkResult["notes"], sources: Source[]) {
+    try {
+      const { makeNotePdf } = await import("../lib/note-pdf");
+      const blob = await makeNotePdf({ ...report, sections: [...report.sections, {
+        heading: "Source excerpts", paragraphs: [], bullets: sources.map(({ label, excerpt }, index) => `[${index + 1}] ${label}: ${excerpt}`),
+      }] }, true, true);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      const filename = report.title === "Calculation report" ? "NotionPK-calculation.pdf" : "NotionPK-study-pack.pdf";
+      link.download = filename;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      const historyMessage = await saveHistory?.(blob, filename);
+      if (historyMessage) setError(historyMessage);
+    } catch {
+      setError("Could not create the report PDF. Please try again.");
     }
   }
 
@@ -112,9 +160,13 @@ export default function DocumentChat({ text, open, onClose, headingRef }: {
       </header>
       <div className="chat-modes" role="group" aria-label="Answer mode">
         <button type="button" aria-pressed={mode === "guide"} disabled={busy} onClick={() => switchMode("guide")}>App guide</button>
-        <button type="button" aria-pressed={mode === "document"} disabled={busy || !text} onClick={() => switchMode("document")}>Ask this document</button>
+        <button type="button" aria-pressed={mode === "document"} disabled={busy || !text} onClick={() => switchMode("document")}>Work with document</button>
         <button type="button" aria-pressed={mode === "explain"} disabled={busy || !text} onClick={() => switchMode("explain")}>Explain this topic</button>
       </div>
+      {mode === "document" && <div className="document-work-actions" aria-label="Document tools">
+        <button type="button" className="note-secondary" disabled={busy} onClick={() => void run("study")}>Study pack</button>
+        <button type="button" className="note-secondary" disabled={busy} onClick={() => void run("calculate")}>Calculate total</button>
+      </div>}
       <div className="chat-turns" ref={historyRef} aria-live="polite" tabIndex={0} aria-label="Document chat messages">
         {mode === "guide" && showSteps && (
           <div className="guide-welcome">
@@ -138,7 +190,8 @@ export default function DocumentChat({ text, open, onClose, headingRef }: {
         {pendingQuestion && (
           <div className="chat-turn">
             <p className="chat-question">{pendingQuestion}</p>
-            <p className="chat-thinking">{waitSeconds ? `Retrying in ${waitSeconds}s` : mode === "explain" ? "Preparing an explanation…" : "Reading your notes…"}</p>
+            <p className="chat-thinking">{waitSeconds ? `Retrying in ${waitSeconds}s` : work === "calculate" ? "Checking amounts and their sources…" : work === "study"
+              ? "Building revision notes and checking source quotes…" : mode === "explain" ? "Preparing an explanation…" : "Reading your notes…"}</p>
           </div>
         )}
         {visibleTurns.toReversed().map((turn, index) => (
@@ -157,7 +210,15 @@ export default function DocumentChat({ text, open, onClose, headingRef }: {
                   <h3 className="chat-answer-label">{title}</h3><p>{intro}</p><ul>{steps.map((step) => <li key={step}>{step}</li>)}</ul>
                 </section>)}
               </div> : <p className="chat-answer">I can help with NotionPK uploads, styles, editing, compression, downloads, drafts and document chat. Try a question about one of those.</p>
-            ) : <p className="chat-answer" dir="auto">{turn.answer}</p>}
+            ) : turn.report ? <div className="chat-explanation document-work-result" dir="auto">
+              <h3>{turn.report.title}</h3>
+              {turn.report.sections.map((section, i) => <section key={i}>
+                <h4 className="chat-answer-label">{section.heading}</h4>
+                {section.paragraphs.map((paragraph, j) => <p key={j}>{paragraph}</p>)}
+                {section.bullets.length > 0 && <ul>{section.bullets.map((bullet, j) => <li key={j}>{bullet}</li>)}</ul>}
+              </section>)}
+              <button className="note-secondary" type="button" onClick={() => void downloadReport(turn.report!, turn.sources)}>Download PDF</button>
+            </div> : <p className="chat-answer" dir="auto">{turn.answer}</p>}
             {(turn.mode === "document" || (turn.mode === "explain" && turn.documentNote) ? turn.sources : []).map((source, i) => (
               <details key={i}><summary>[{i + 1}] {source.label.replace(/^\[|\]$/g, "")}</summary><p>{source.excerpt}</p></details>
             ))}
@@ -171,7 +232,8 @@ export default function DocumentChat({ text, open, onClose, headingRef }: {
       </form>
       <p className="preview-action-note" role="status">{error || (waitSeconds
         ? `Gemini rate limit · retrying in ${waitSeconds}s`
-        : mode === "guide" ? "App guide questions stay on this page." : "Your question and matching excerpts are sent to Gemini.")}</p>
+        : mode === "guide" ? "App guide questions stay on this page." : mode === "document"
+          ? "Document tools send extracted text to Gemini." : "Your question and matching excerpts are sent to Gemini.")}</p>
     </section>
   );
 }

@@ -22,17 +22,21 @@ function terms(text: string) {
     .map((word) => word.length > 4 ? word.replace(/s$/, "") : word);
 }
 
-export function findPassages(text: string, question: string, useOverview = false) {
-  const query = new Set(terms(question));
+export function documentPassages(text: string) {
   const pages = text.split(/^(\[Page \d+\])\s*$/m);
   const passages = splitText(pages[0], 1800).map((excerpt) => ({ label: "", excerpt }));
   for (let i = 1; i < pages.length; i += 2) {
     for (const excerpt of splitText(pages[i + 1], 1800)) passages.push({ label: pages[i], excerpt });
   }
-  const ranked = passages.map((passage, index) => {
+  return passages.map((passage, index) => ({ ...passage, label: passage.label || `Passage ${index + 1}` }));
+}
+
+export function findPassages(text: string, question: string, useOverview = false) {
+  const query = new Set(terms(question));
+  const ranked = documentPassages(text).map((passage) => {
     const words = new Set(terms(passage.excerpt));
     const score = [...query].filter((word) => words.has(word)).length;
-    return { ...passage, label: passage.label || `Passage ${index + 1}`, score };
+    return { ...passage, score };
   });
   const matches = ranked.filter(({ score }) => score > 0).sort((a, b) => b.score - a.score).slice(0, 4);
   const count = Math.min(4, ranked.length);

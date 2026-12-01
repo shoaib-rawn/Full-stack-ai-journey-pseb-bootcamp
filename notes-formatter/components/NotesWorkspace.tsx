@@ -232,7 +232,7 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
         showStatus("This file has no readable text.", true);
         return;
       }
-      setTextPreview({ name: nextDetails.name, text });
+      setTextPreview({ name: nextDetails.name, text, unreadablePages });
       setSourceFile(original);
       if (file !== original) setCompressedSource(file);
       showStatus(unreadablePages.length
@@ -478,7 +478,9 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
         </div>
       )}
         </Preview>
-        <DocumentChat key={textPreview ? selectionVersion.current : "guide"} text={textPreview?.text} open={chatOpen} onClose={closeChat} headingRef={chatHeading} />
+        <DocumentChat key={textPreview ? selectionVersion.current : "guide"} text={textPreview?.text}
+          unreadablePages={textPreview?.unreadablePages} saveHistory={accountSignedIn ? recordDownload : undefined}
+          open={chatOpen} onClose={closeChat} headingRef={chatHeading} />
       </div>
         <button ref={chatLauncher} type="button" className="chat-launcher" aria-expanded={chatOpen} hidden={chatOpen}
           aria-controls="document-chat" onClick={() => setChatOpen(true)}>
