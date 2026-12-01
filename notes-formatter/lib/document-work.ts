@@ -98,7 +98,19 @@ export function buildWorkResult(mode: WorkMode, output: unknown, passages: WorkS
   if (mode === "order") {
     if (!Array.isArray(data.items) || data.items.length > 30 || !Array.isArray(data.unmatched) || data.unmatched.length > 30 ||
       !data.unmatched.every((item) => textValue(item, 180))) throw new Error("Invalid order");
-    const pending: string[] = [...data.unmatched];
+    const pending: string[] = data.unmatched.map((item: string) => {
+      const terms = [...new Set(item.toLowerCase().match(/\p{L}+/gu) ?? [])]
+        .filter((word) => word.length > 2 && !/^(?:liters?|litres?|litters?|milliliters?|millilitres?|please|want|buy|order|purchase|pack|packs|qty|pcs)$/.test(word));
+      if (terms.length < 2) return item;
+      const candidates = passages.flatMap(({ excerpt }, index) => excerpt.split(/\r?\n/).flatMap((line) => {
+        const words = new Set(line.toLowerCase().match(/\p{L}+/gu) ?? []);
+        return line.length <= 240 && /\d/.test(line) && terms.every((term) => words.has(term))
+          ? [{ passage: index + 1, quote: line }] : [];
+      }));
+      return candidates.length === 1
+        ? `${item} — possible catalog match: ${clean(candidates[0].quote)} [${cite(candidates[0])}]. Confirm the size or pack count.`
+        : item;
+    });
     const orderLines: string[] = [];
     const seen = new Set<string>();
     const totals = new Map<string, bigint>();
