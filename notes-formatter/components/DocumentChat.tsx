@@ -7,6 +7,13 @@ import { findGuideTopics, guideTopics } from "../lib/app-guide";
 type Source = { label: string; excerpt: string };
 type Mode = "guide" | "document" | "explain";
 type Explanation = { definition: string; example: string; realWorldScenario: string };
+const guideSteps = [
+  { topic: 0, title: "Upload and preview", text: "Choose a PDF, DOCX or TXT. Compress oversized PDFs first.", icon: "M5 19h14M12 16V4m-5 5 5-5 5 5" },
+  { topic: 1, title: "Format and edit", text: "Pick Clean, Study or Revision, then format with AI.", icon: "M5 5h14M5 10h14M5 15h10M5 20h7" },
+  { topic: 4, title: "Ask Nib", text: "Ask about your file or get a topic explained with examples.", icon: "M4 5h16v12H9l-5 4V5Zm5 5h6m-6 3h3" },
+  { topic: 3, title: "Download your PDF", text: "Choose Pretty or Original design, then compress if needed.", icon: "M5 19h14M12 4v12m-5-5 5 5 5-5" },
+  { topic: 5, title: "Save and revisit", text: "Sign in to reopen drafts and available downloads later.", icon: "M6 4h12v16l-6-4-6 4V4Z" },
+] as const;
 type Turn = { question: string; sources: Source[] } & (
   { mode: "document"; answer: string } |
   { mode: "guide"; topics: ReturnType<typeof findGuideTopics>; reply?: string } |
@@ -26,6 +33,7 @@ export default function DocumentChat({ text, open, onClose, headingRef }: {
   const [error, setError] = useState("");
   const [waitSeconds, setWaitSeconds] = useState(0);
   const [pendingQuestion, setPendingQuestion] = useState("");
+  const [showSteps, setShowSteps] = useState(true);
   const historyRef = useRef<HTMLDivElement>(null);
   const visibleTurns = turns.filter((turn) => turn.mode === mode);
 
@@ -41,6 +49,7 @@ export default function DocumentChat({ text, open, onClose, headingRef }: {
   }, [open, mode, pendingQuestion, turns]);
 
   function showGuide(current: string) {
+    setShowSteps(false);
     const phrase = current.trim().toLowerCase().replace(/[.!?,]+$/u, "").trim();
     const reply = /^(thanks(?: a lot)?|thank you(?: so much)?|thx|ty)$/u.test(phrase) ? "You're welcome! 😊"
       : /^(?:(?:bohat|bohot|bahut) )?(?:shukriya|shukria|shukriaa|شکریہ)$/u.test(phrase) ? "Khushi hui madad karke! 😊"
@@ -107,12 +116,25 @@ export default function DocumentChat({ text, open, onClose, headingRef }: {
         <button type="button" aria-pressed={mode === "explain"} disabled={busy || !text} onClick={() => switchMode("explain")}>Explain this topic</button>
       </div>
       <div className="chat-turns" ref={historyRef} aria-live="polite" tabIndex={0} aria-label="Document chat messages">
-        {!pendingQuestion && visibleTurns.length === 0 && (mode === "guide" ? (
+        {mode === "guide" && showSteps && (
           <div className="guide-welcome">
-            <p><strong>Hi, I’m Nib.</strong> What would you like to do?</p>
-            <ul>{guideTopics.map(({ title }) => <li key={title}><button type="button" disabled={busy} onClick={() => showGuide(title)}>{title}</button></li>)}</ul>
+            <h3>How to use NotionPK</h3>
+            <ol className="guide-steps">{guideSteps.map(({ topic, title, text, icon }, index) => (
+              <li key={title}><button type="button" onClick={() => showGuide(guideTopics[topic].title)}>
+                <span className="guide-step-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={icon} /></svg></span>
+                <span><strong>{index + 1}. {title}</strong><span className="guide-step-text">{text}</span></span>
+                <span className="guide-step-arrow" aria-hidden="true">›</span>
+              </button></li>
+            ))}</ol>
           </div>
-        ) : <p className="chat-empty">{mode === "explain" ? "Enter a topic to get a definition and examples." : "Ask a question about your document."}</p>)}
+        )}
+        {mode === "guide" && !showSteps && <button type="button" className="note-secondary guide-back" onClick={() => {
+          setShowSteps(true);
+          historyRef.current?.scrollTo(0, 0);
+        }}>View guide steps</button>}
+        {mode !== "guide" && !pendingQuestion && visibleTurns.length === 0 &&
+          <p className="chat-empty">{mode === "explain" ? "Enter a topic to get a definition and examples." : "Ask a question about your document."}</p>}
         {pendingQuestion && (
           <div className="chat-turn">
             <p className="chat-question">{pendingQuestion}</p>

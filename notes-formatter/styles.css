@@ -372,6 +372,19 @@ body { background: radial-gradient(ellipse at 45% -10%, #ebe3ff 0, transparent 4
 .chat-modes button[aria-pressed="true"] { background: var(--surface); border-color: var(--line); color: var(--accent); }
 .guide-welcome button { background: var(--subtle); border-color: var(--line); color: var(--tint-ink); }
 .guide-welcome button:hover { background: var(--tint); }
+.guide-welcome h3 { margin: 0 0 10px; font-size: 1rem; }
+.guide-steps { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.guide-steps button { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 10px; padding: 9px; }
+.guide-step-icon { display: grid; place-items: center; border-radius: 10px; width: 36px; height: 36px; color: #fff; background: #6549cc; }
+.guide-steps li:nth-child(2) .guide-step-icon { background: #a15324; }
+.guide-steps li:nth-child(3) .guide-step-icon { background: #28668b; }
+.guide-steps li:nth-child(4) .guide-step-icon { background: #187356; }
+.guide-steps li:nth-child(5) .guide-step-icon { background: #884568; }
+.guide-step-icon svg { width: 22px; height: 22px; }
+.guide-steps strong { display: block; color: var(--ink); font-size: .875rem; }
+.guide-step-text { display: block; color: var(--muted); font-size: .78rem; line-height: 1.35; }
+.guide-step-arrow { font-size: 1.2rem; }
+.guide-back { margin-bottom: 10px; font-size: .8rem; }
 .paper h4, .preview-toolbar h2, .chat-answer-label { color: var(--ink); }
 .paper-meta, #preview-content, .preview-caption { color: var(--muted); }
 .status.error { color: var(--error-ink); }
