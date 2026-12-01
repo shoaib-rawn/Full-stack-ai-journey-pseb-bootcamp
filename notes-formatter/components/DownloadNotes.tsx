@@ -125,8 +125,8 @@ export default function DownloadNotes({ notes, pretty, sourceFile, compressedSou
       {original && <p>{style === "original" && compressedSource
         ? `Compressed version · ${size(compressedSource.size)} (from ${size(original.size)})`
         : `${style === "pretty" ? "Pretty notes" : style === "plain" ? "Plain notes" : style === "original-design" ? "Original design + AI notes" : "Original file"} · ${size(original.size)}`}</p>}
-      {phase === "preparing" && !error && <p>Preparing PDF…</p>}
-      {phase === "compressing" && <p>Compressing PDF…</p>}
+      {phase === "preparing" && !error && <p><span className="action-spinner" aria-hidden="true" />Preparing PDF…</p>}
+      {phase === "compressing" && <p><span className="action-spinner" aria-hidden="true" />Compressing PDF…</p>}
       {completed && outcome.startsWith("smaller:") && result && <p className="download-celebrate">🎉 {outcome.slice(8)}% smaller · {size((existingCompressed ?? original!).size)} → {size(result.size)}</p>}
       {completed && outcome !== "Precompressed" && !outcome.startsWith("smaller:") && <p>{outcome}</p>}
       {phase === "downloaded" && <p>{saveHistory ? "Download started. Updating your history…" : "Download started. Returning home…"}</p>}
@@ -144,7 +144,7 @@ export default function DownloadNotes({ notes, pretty, sourceFile, compressedSou
         <button type="button" className="primary rounded-lg px-4 py-2" onClick={compress}>Compress for free</button>
         <button type="button" className="note-secondary" onClick={() => { setError(""); setResult(original); setOutcome("Skipped"); setPhase("ready"); }}>Skip</button>
       </>}
-      {phase === "ready" && <button type="button" className="primary rounded-lg px-4 py-2" onClick={download}>Download document</button>}
+      {phase === "ready" && <button type="button" className="primary rounded-lg px-4 py-2" data-action="success" onClick={download}>Download document</button>}
       {phase === "ready" && (!outcome || outcome === "Precompressed") && canCompress && <button type="button" className="note-secondary" onClick={compress}>Compress more</button>}
       {phase !== "downloaded" && <button type="button" className="note-secondary" onClick={onClose}>Close</button>}
     </div>

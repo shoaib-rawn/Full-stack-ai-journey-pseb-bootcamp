@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import ThemeToggle from "./ThemeToggle";
 
 type Entry = { id: string; name: string; date: string; bytes?: number; available?: boolean; download_name?: string };
 type History = { drafts: Entry[]; downloads: Entry[]; hasMore: boolean };
@@ -17,6 +18,7 @@ function HistoryIcon({ kind }: { kind: "file" | "open" | "download" }) {
 export default function AccountHistory() {
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [signup, setSignup] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [page, setPage] = useState(1);
@@ -84,23 +86,27 @@ export default function AccountHistory() {
   }
 
   return <div className="account-page">
-    <a href="/">← Back to NotionPK</a>
+    <div className="account-topbar"><a href="/">← Back to NotionPK</a><ThemeToggle /></div>
     <h1>My notes &amp; history</h1>
     {signedIn === null && !message && <p role="status">Opening account…</p>}
-    {signedIn === false && <>
+    {signedIn === false && <section className="account-auth-card" aria-label="Account access">
       <p>Sign in to see your saved drafts and download history. You can use NotionPK as a guest anytime.</p>
       <div className="note-buttons">
-        <button type="button" className="note-secondary" aria-pressed={!signup} disabled={busy} onClick={() => { setSignup(false); setMessage(""); }}>Sign in</button>
-        <button type="button" className="note-secondary" aria-pressed={signup} disabled={busy} onClick={() => { setSignup(true); setMessage(""); }}>Create account</button>
+        <button type="button" className="note-secondary" aria-pressed={!signup} disabled={busy} onClick={() => { setSignup(false); setShowPassword(false); setMessage(""); }}>Sign in</button>
+        <button type="button" className="note-secondary" aria-pressed={signup} disabled={busy} onClick={() => { setSignup(true); setShowPassword(false); setMessage(""); }}>Create account</button>
       </div>
       <form className="notes-editor" onSubmit={authenticate}>
         {signup && <label>Name<input name="name" autoComplete="name" required maxLength={100} /></label>}
         <label>Email<input name="email" type="email" autoComplete="email" required maxLength={254} /></label>
-        <label>Password<input name="password" type="password" autoComplete={signup ? "new-password" : "current-password"} required minLength={signup ? 10 : undefined} maxLength={128} /></label>
+        <div className="password-control">
+          <label>Password<input name="password" type={showPassword ? "text" : "password"} autoComplete={signup ? "new-password" : "current-password"} required minLength={signup ? 10 : undefined} maxLength={128} /></label>
+          <button type="button" className="note-secondary" aria-label="Show password" aria-pressed={showPassword}
+            onClick={() => setShowPassword((visible) => !visible)}>{showPassword ? "Hide" : "Show"}</button>
+        </div>
         {!signup && <a href="/account/reset-password">Forgot password?</a>}
-        <button disabled={busy} className="primary rounded-lg px-4 py-2">{busy ? "Please wait…" : signup ? "Create account" : "Sign in"}</button>
+        <button disabled={busy} aria-busy={busy} className="primary rounded-lg px-4 py-2">{busy ? "Please wait…" : signup ? "Create account" : "Sign in"}</button>
       </form>
-    </>}
+    </section>}
     {signedIn && history && <>
       <div className="history-toolbar">
         <form onSubmit={(event) => { event.preventDefault(); setPage(1); setQuery(search.trim()); }}>

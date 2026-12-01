@@ -8,6 +8,7 @@ import ChatRobot from "./ChatRobot";
 import NotesEditor from "./NotesEditor";
 import DownloadNotes from "./DownloadNotes";
 import MyVision from "./MyVision";
+import ThemeToggle from "./ThemeToggle";
 import { splitText } from "../lib/passages";
 import { postWithRetry, retryDelay } from "../lib/ai-retry";
 import { getFileDetails, maxDocumentUploadBytes, validateFile } from "../lib/files";
@@ -387,12 +388,15 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
   const workflow = ["Select file", "Preview", "Choose style", "Format with AI", "Download"];
   const steps = downloadedSteps ?? [Boolean(details), Boolean(textPreview || formatted), Boolean(format), Boolean(formatted), false];
   const currentStep = downloadedSteps ? -1 : steps.indexOf(false);
+  const reading = status.message === "Reading document…";
+  const workingStep = reading || compressing ? 1 : formatting ? 3 : -1;
 
   return (
     <>
   <header className="site-header">
     <a className="brand" href="./" aria-label="NotionPK home"><img className="brand-mark" src="/icon.svg" width="40" height="40" alt="" />NotionPK</a>
     <div className="site-header-actions">
+      <ThemeToggle />
       <MyVision />
       {accountsEnabled ? <a className="note-secondary" href="/account">{accountSignedIn ? "My notes & history" : "Sign in · My history"}</a> : <span className="demo-label">Demo</span>}
     </div>
@@ -403,7 +407,7 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
       <h1 id="page-title" className="feature-title"><span className="hero-word word-clear">Clear<span className="word-dot" aria-hidden="true">.</span></span> <span className="hero-word word-pretty">Pretty<span className="word-dot" aria-hidden="true">.</span></span> <span className="hero-word word-compressed">Compressed<span className="word-dot" aria-hidden="true">.</span></span></h1>
     </section>
       <ol className="workspace-steps" aria-label="Document workflow">
-        {workflow.map((label, index) => <li key={label} data-done={steps[index]} aria-current={index === currentStep ? "step" : undefined}>
+        {workflow.map((label, index) => <li key={label} data-done={steps[index]} data-working={index === workingStep} aria-current={index === currentStep ? "step" : undefined}>
           <span className="workspace-step-icon" aria-hidden="true">{steps[index] ? "✓" : index + 1}</span>
           <span>{label}{steps[index] && <span className="visually-hidden"> completed</span>}</span>
         </li>)}
@@ -422,7 +426,7 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
         {showingPreview ? "Back to file" : formatted ? "View AI notes" : textPreview ? "✓ Preview ready" : "Preview sample"}
       </button>
       <div className={`workspace${showingPreview ? " show-preview" : ""}${chatOpen ? " chat-open" : ""}`}>
-        <UploadBox inputRef={inputRef} details={details} status={status} onChoose={chooseFile}
+        <UploadBox inputRef={inputRef} details={details} status={status} reading={reading} ready={Boolean(textPreview)} onChoose={chooseFile}
           onRemove={removeFile} format={format} onSelect={selectFormat}
           compressionAction={oversizedPdf ? { busy: compressing, run: compressSelectedPdf, progress: compressionProgress } : undefined} />
         <Preview format={format} onSelect={selectFormat} textPreview={textPreview} showingPreview={showingPreview}
@@ -435,7 +439,7 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
           {(textPreview || formatted) && !editing && (
         <div className="preview-actions">
           {textPreview && <button type="button" className="primary rounded-lg px-4 py-2.5 disabled:opacity-60"
-            disabled={formatting || !format} onClick={formatNotes}>
+            data-action={formatted ? "success" : undefined} aria-busy={formatting} disabled={formatting || !format} onClick={formatNotes}>
             {formatting ? progress : formatted ? "Format again" : "Format with AI"}
           </button>}
           {formatting && <button type="button" className="note-secondary" onClick={() => {
@@ -450,7 +454,7 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
               <button type="button" className="note-secondary" disabled={formatting} onClick={() => setEditing(true)}>Edit notes</button>
               {previousNotes && <button type="button" className="note-secondary" onClick={() => { setFormatted(previousNotes); setPreviousNotes(null); }}>Undo edits</button>}
               {(localDraftsEnabled || accountSignedIn) && <button type="button" className="note-secondary" disabled={formatting || draftBusy} onClick={() => draftAction("save")}>{accountSignedIn ? "Save to my drafts" : "Save local draft"}</button>}
-              <button type="button" className="primary rounded-lg px-3 py-2" disabled={formatting} onClick={() => setExporting(true)}>Download PDF</button>
+              <button type="button" className="primary rounded-lg px-3 py-2" data-action="success" disabled={formatting} onClick={() => setExporting(true)}>Download PDF</button>
             </>}
           </>}
           <p role="status" className="preview-action-note">

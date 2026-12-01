@@ -9,5 +9,12 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
-  return <html lang="en"><body>{children}</body></html>;
+  return <html lang="en" suppressHydrationWarning>
+    <head><script dangerouslySetInnerHTML={{ __html: `try {
+      const saved = localStorage.getItem("notionpk-theme");
+      document.documentElement.dataset.theme = saved === "day" || saved === "night" ? saved :
+        (matchMedia("(prefers-color-scheme: dark)").matches ? "night" : "day");
+    } catch {}` }} /></head>
+    <body>{children}</body>
+  </html>;
 }
