@@ -131,7 +131,7 @@ export default function DocumentChat({ text, open, onClose, headingRef, unreadab
     }
   }
 
-  async function downloadReport(report: WorkResult["notes"], sources: Source[]) {
+  async function downloadReport(report: WorkResult["notes"], sources: Source[], filename: string) {
     try {
       const { makeNotePdf } = await import("../lib/note-pdf");
       const blob = await makeNotePdf({ ...report, sections: [...report.sections, {
@@ -140,7 +140,6 @@ export default function DocumentChat({ text, open, onClose, headingRef, unreadab
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      const filename = report.title === "Calculation report" ? "NotionPK-calculation.pdf" : "NotionPK-study-pack.pdf";
       link.download = filename;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
@@ -217,8 +216,20 @@ export default function DocumentChat({ text, open, onClose, headingRef, unreadab
                 {section.paragraphs.map((paragraph, j) => <p key={j}>{paragraph}</p>)}
                 {section.bullets.length > 0 && <ul>{section.bullets.map((bullet, j) => <li key={j}>{bullet}</li>)}</ul>}
               </section>)}
-              <button className="note-secondary" type="button" onClick={() => void downloadReport(turn.report!, turn.sources)}>Download PDF</button>
-            </div> : <p className="chat-answer" dir="auto">{turn.answer}</p>}
+              <button className="note-secondary" type="button" onClick={() => {
+                if (turn.report) void downloadReport(turn.report, turn.sources,
+                  turn.report.title === "Calculation report" ? "NotionPK-calculation.pdf" : "NotionPK-study-pack.pdf");
+              }}>Download PDF</button>
+            </div> : <>
+              <p className="chat-answer" dir="auto">{turn.answer}</p>
+              {turn.answer && turn.sources.length > 0 && <button className="note-secondary" type="button" onClick={() => {
+                if (turn.answer) void downloadReport({
+                  title: "Document answer",
+                  sections: [{ heading: "Request", paragraphs: [turn.question], bullets: [] },
+                    { heading: "Nib's answer", paragraphs: [turn.answer], bullets: [] }],
+                }, turn.sources, "NotionPK-document-answer.pdf");
+              }}>Download answer PDF</button>}
+            </>}
             {(turn.mode === "document" || (turn.mode === "explain" && turn.documentNote) ? turn.sources : []).map((source, i) => (
               <details key={i}><summary>[{i + 1}] {source.label.replace(/^\[|\]$/g, "")}</summary><p>{source.excerpt}</p></details>
             ))}
