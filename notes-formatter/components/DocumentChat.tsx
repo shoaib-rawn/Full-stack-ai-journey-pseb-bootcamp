@@ -53,14 +53,12 @@ export default function DocumentChat({ text, open, onClose, headingRef }: {
     if (mode === "guide") { showGuide(current); return; }
     if (!text) return;
     setError("");
-    const previousQuestion = mode === "explain" ? turns.findLast((turn) => turn.mode === mode)?.question : undefined;
+    const previousTurn = visibleTurns.at(-1);
+    const previousQuestion = previousTurn?.question;
     const matches = findPassages(text, current);
-    const sources = matches.length || !previousQuestion ? matches : findPassages(text, previousQuestion);
-    if (!sources.length && mode === "document") {
-      setTurns((previous) => [...previous, { question: current, answer: "I couldn't find matching text in this document. Try a topic name used in your notes or switch to Explain this topic.", sources, mode }]);
-      setQuestion("");
-      return;
-    }
+    const sources = matches.length ? matches : mode === "document"
+      ? previousTurn?.sources.length ? previousTurn.sources : findPassages(text, current, true)
+      : previousQuestion ? findPassages(text, previousQuestion) : [];
     setBusy(true);
     setPendingQuestion(current);
     try {

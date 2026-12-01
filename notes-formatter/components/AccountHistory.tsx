@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { authClient } from "../lib/account-client";
 
 type Entry = { id: string; name: string; date: string; bytes?: number; available?: boolean; download_name?: string };
 type History = { drafts: Entry[]; downloads: Entry[]; hasMore: boolean };
@@ -46,28 +45,37 @@ export default function AccountHistory() {
     const email = String(values.get("email")).trim();
     const password = String(values.get("password"));
     try {
-      const response = signup
-        ? await authClient.signUp.email({ email, password, name: String(values.get("name")).trim() })
-        : await authClient.signIn.email({ email, password });
-      if (response.error) {
-        setMessage(response.error.code === "INVALID_ORIGIN"
-          ? "Sign-in is not enabled for this Preview URL yet."
-          : response.error.message || "Sign-in could not finish.");
+      const response = await fetch(`/api/auth/${signup ? "sign-up" : "sign-in"}/email`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(signup ? { email, password, name: String(values.get("name")).trim() } : { email, password }),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        if (data?.code === "INVALID_ORIGIN") {
+          setMessage("Open NotionPK from its official URL and try again.");
+        } else if (data?.code === "INVALID_EMAIL_OR_PASSWORD") {
+          setMessage("Email or password is incorrect. Preview and live accounts are separate.");
+        } else {
+          setMessage(data?.message || `Account request failed (${response.status}). Try again.`);
+        }
         return;
       }
-      const session = await authClient.getSession();
-      if (session.data?.user) window.location.assign("/account");
+      if (!signup || data?.token) window.location.assign("/account");
       else { setSignup(false); setMessage("Check your email for verification, then sign in."); }
     } catch {
-      setMessage("Account service is temporarily unavailable.");
+      setMessage("Could not reach the account service. Check your connection and try again.");
     } finally { setBusy(false); }
   }
 
   async function signOut() {
     setBusy(true);
     try {
-      const response = await authClient.signOut();
-      if (response.error) throw new Error("Sign-out failed");
+      const response = await fetch("/api/auth/sign-out", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+      });
+      if (!response.ok) throw new Error("Sign-out failed");
       window.location.assign("/");
     } catch {
       setMessage("Could not sign out. Please try again.");

@@ -20,7 +20,7 @@ export const guideTopics = [
     intro: "Use the robot to get help from the document or learn a topic.",
     steps: ["Ask this document answers from matching excerpts and shows page references where available.",
       "Explain this topic gives a definition, an example and a real-world scenario. A relevant document note is shown separately."] },
-  { title: "Drafts and privacy", keywords: /draft|save|reload|privac|private|secure|password|key|gemini|data|server/i,
+  { title: "Drafts and privacy", keywords: /draft|save|reload|privac|private|secure|password|key|gemini|data|server|login|log in|sign.?in|account|history|mehfooz|اکاؤنٹ|پاس ورڈ/i,
     intro: "Choose what to save and when to send text for AI.",
     steps: ["PDF and DOCX files go to the app server for extraction. TXT preview and upload compression run in your browser.",
       "Format with AI sends extracted text to Gemini. Document questions send the question and matching excerpts. Guide questions are handled on this page.",
