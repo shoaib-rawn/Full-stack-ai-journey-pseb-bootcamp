@@ -483,10 +483,7 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
         }} />}
       </main>
       <footer className="site-footer">
-        <div className="site-footer-inner">
-          <strong>NotionPK</strong>
-          <small>© 2026 Shoaib Hassan. All rights reserved.</small>
-        </div>
+        <small>© 2026 <strong>Shoaib Hassan</strong>. All rights reserved.</small>
       </footer>
     </>
   );
