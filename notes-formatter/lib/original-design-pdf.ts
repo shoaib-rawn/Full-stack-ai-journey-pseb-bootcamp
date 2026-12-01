@@ -1,5 +1,7 @@
+import { pdfCredit } from "./pdf-credit";
+
 export async function applyOriginalDesign(source: Blob, notes: Blob) {
-  const { PDFDocument, degrees, rgb } = await import("pdf-lib");
+  const { PDFDocument, PDFString, degrees, rgb } = await import("pdf-lib");
   const original = await PDFDocument.load(await source.arrayBuffer(), { updateMetadata: false });
   const formatted = await PDFDocument.load(await notes.arrayBuffer(), { updateMetadata: false });
   const output = await PDFDocument.create();
@@ -37,6 +39,19 @@ export async function applyOriginalDesign(source: Blob, notes: Blob) {
     });
     page.drawRectangle({ x, y, width: panelWidth, height: panelHeight, color: rgb(1, 1, 1) });
     page.drawPage(content, { x, y, width: panelWidth, height: panelHeight });
+    // Embedded pages carry artwork, so recreate the notes footer's link inside the inset panel.
+    if (index === notePages.length - 1) {
+      const { left, top, width: linkWidth, height: linkHeight } = pdfCredit.hitbox;
+      const px = panelWidth / pdfCredit.pageWidth;
+      const py = panelHeight / pdfCredit.pageHeight;
+      const link = output.context.obj({
+        Type: "Annot", Subtype: "Link", Border: [0, 0, 0],
+        Rect: [x + left * px, y + panelHeight - (top + linkHeight) * py,
+          x + (left + linkWidth) * px, y + panelHeight - top * py],
+        A: { S: "URI", URI: PDFString.of(pdfCredit.url) },
+      });
+      page.node.addAnnot(output.context.register(link));
+    }
   }
   return new Blob([new Uint8Array(await output.save())], { type: "application/pdf" });
 }

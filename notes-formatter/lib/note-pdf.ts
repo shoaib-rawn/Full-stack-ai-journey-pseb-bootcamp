@@ -1,4 +1,5 @@
 import type { FormattedNotes } from "./notes";
+import { pdfCredit } from "./pdf-credit";
 
 const needsUnicode = /[^\u0009\u000a\u000d\u0020-\u007e\u00a0-\u00ff\u2013\u2014\u2018-\u201d\u2022\u2026\u20ac]/u;
 const pixelsPerMm = 8;
@@ -121,5 +122,11 @@ export async function makeNotePdf(notes: FormattedNotes, pretty: boolean, compre
     ];
     draw(lines, pretty ? palette[index % palette.length] : undefined);
   });
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(8);
+  pdf.setTextColor("#534583");
+  pdf.text(pdfCredit.text, pdfCredit.x, pdfCredit.baseline);
+  const { left, top, width: linkWidth, height } = pdfCredit.hitbox;
+  pdf.link(left, top, linkWidth, height, { url: pdfCredit.url });
   return pdf.output("blob");
 }
