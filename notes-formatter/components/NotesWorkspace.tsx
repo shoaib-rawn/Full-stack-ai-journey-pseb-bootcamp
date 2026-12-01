@@ -24,12 +24,16 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
   const [details, setDetails] = useState<FileDetails | null>(null);
   const [textPreview, setTextPreview] = useState<TextPreview | null>(null);
   const [showingPreview, setShowingPreview] = useState(false);
+  const [previewUnread, setPreviewUnread] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const chatLauncher = useRef<HTMLButtonElement>(null);
   const chatHeading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
-    if (chatOpen) chatHeading.current?.focus({ preventScroll: true });
+    if (chatOpen) {
+      chatHeading.current?.focus({ preventScroll: true });
+      if (window.matchMedia("(max-width: 720px)").matches) window.scrollTo(0, 0);
+    }
   }, [chatOpen]);
 
   function closeChat() {
@@ -173,6 +177,8 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
   }
 
   async function loadFile(file: File, readyMessage = "Source preview ready", original = file) {
+    setShowingPreview(false);
+    setPreviewUnread(true);
     setDraftSourceName(null);
     setDownloadedSteps(null);
     clearCompression();
@@ -408,8 +414,12 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
         {(accountDraftLoading || draftMessage) && <span role="status">{accountDraftLoading ? "Opening your saved draft…" : draftMessage}</span>}
       </div>}
       <button className="mobile-preview-toggle" id="toggle-preview" type="button" aria-controls="preview-panel" hidden={chatOpen}
-        aria-expanded={showingPreview} onClick={() => setShowingPreview((showing) => !showing)}>
-        {showingPreview ? "Back to file" : formatted ? "View AI notes" : textPreview ? "Review source & format" : "Preview sample"}
+        data-ready={Boolean(textPreview && !showingPreview)} data-new={Boolean(previewUnread && textPreview && !showingPreview)}
+        aria-expanded={showingPreview} onClick={() => {
+          setPreviewUnread(false);
+          setShowingPreview((showing) => !showing);
+        }}>
+        {showingPreview ? "Back to file" : formatted ? "View AI notes" : textPreview ? "✓ Preview ready" : "Preview sample"}
       </button>
       <div className={`workspace${showingPreview ? " show-preview" : ""}${chatOpen ? " chat-open" : ""}`}>
         <UploadBox inputRef={inputRef} details={details} status={status} onChoose={chooseFile}
