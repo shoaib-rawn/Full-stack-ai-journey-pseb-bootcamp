@@ -33,7 +33,7 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
 
   function closeChat() {
     setChatOpen(false);
-    chatLauncher.current?.focus({ preventScroll: true });
+    requestAnimationFrame(() => chatLauncher.current?.focus({ preventScroll: true }));
   }
   const [status, setStatus] = useState({ message: "TXT stays local · PDF/DOCX sent for text extraction", error: false });
   const inputRef = useRef<HTMLInputElement>(null);
@@ -447,10 +447,10 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
         </Preview>
         <DocumentChat key={textPreview ? selectionVersion.current : "guide"} text={textPreview?.text} open={chatOpen} onClose={closeChat} headingRef={chatHeading} />
       </div>
-        <button ref={chatLauncher} type="button" className="chat-launcher" aria-expanded={chatOpen}
-          aria-controls="document-chat" onClick={() => chatOpen ? closeChat() : setChatOpen(true)}>
+        <button ref={chatLauncher} type="button" className="chat-launcher" aria-expanded={chatOpen} hidden={chatOpen}
+          aria-controls="document-chat" onClick={() => setChatOpen(true)}>
           <ChatRobot />
-          <span>{chatOpen ? "Close guide" : "Ask Nib"}</span>
+          <span>Ask Nib</span>
         </button>
       {exporting && (formatted || sourceFile) && <DownloadNotes notes={formatted} pretty={pretty} sourceFile={sourceFile} compressedSource={compressedSource} onClose={() => setExporting(false)}
         saveHistory={accountSignedIn ? recordDownload : undefined}

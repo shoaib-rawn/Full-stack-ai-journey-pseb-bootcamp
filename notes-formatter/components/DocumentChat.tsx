@@ -27,10 +27,18 @@ export default function DocumentChat({ text, open, onClose, headingRef }: {
   const [waitSeconds, setWaitSeconds] = useState(0);
   const [pendingQuestion, setPendingQuestion] = useState("");
   const historyRef = useRef<HTMLDivElement>(null);
+  const visibleTurns = turns.filter((turn) => turn.mode === mode);
+
+  function switchMode(next: Mode) {
+    if (next === mode) return;
+    setMode(next);
+    setQuestion("");
+    setError("");
+  }
 
   useLayoutEffect(() => {
     if (open && historyRef.current) historyRef.current.scrollTop = 0;
-  }, [open, pendingQuestion, turns]);
+  }, [open, mode, pendingQuestion, turns]);
 
   function showGuide(current: string) {
     setTurns((previous) => [...previous, { question: current, topics: findGuideTopics(current), sources: [], mode: "guide" }]);
@@ -90,25 +98,25 @@ export default function DocumentChat({ text, open, onClose, headingRef }: {
         <button className="remove-button" type="button" onClick={onClose} aria-label="Close document chat">×</button>
       </header>
       <div className="chat-modes" role="group" aria-label="Answer mode">
-        <button type="button" aria-pressed={mode === "guide"} disabled={busy} onClick={() => setMode("guide")}>App guide</button>
-        <button type="button" aria-pressed={mode === "document"} disabled={busy || !text} onClick={() => setMode("document")}>Ask this document</button>
-        <button type="button" aria-pressed={mode === "explain"} disabled={busy || !text} onClick={() => setMode("explain")}>Explain this topic</button>
+        <button type="button" aria-pressed={mode === "guide"} disabled={busy} onClick={() => switchMode("guide")}>App guide</button>
+        <button type="button" aria-pressed={mode === "document"} disabled={busy || !text} onClick={() => switchMode("document")}>Ask this document</button>
+        <button type="button" aria-pressed={mode === "explain"} disabled={busy || !text} onClick={() => switchMode("explain")}>Explain this topic</button>
       </div>
       <div className="chat-turns" ref={historyRef} aria-live="polite" tabIndex={0} aria-label="Document chat messages">
-        {!pendingQuestion && turns.length === 0 && (mode === "guide" ? (
+        {!pendingQuestion && visibleTurns.length === 0 && (mode === "guide" ? (
           <div className="guide-welcome">
             <p><strong>Hi, I’m Nib.</strong> What would you like to do?</p>
             <ul>{guideTopics.map(({ title }) => <li key={title}><button type="button" disabled={busy} onClick={() => showGuide(title)}>{title}</button></li>)}</ul>
           </div>
-        ) : <p className="chat-empty">Ask about a topic in your notes.</p>)}
+        ) : <p className="chat-empty">{mode === "explain" ? "Enter a topic to get a definition and examples." : "Ask a question about your document."}</p>)}
         {pendingQuestion && (
           <div className="chat-turn">
             <p className="chat-question">{pendingQuestion}</p>
             <p className="chat-thinking">{waitSeconds ? `Retrying in ${waitSeconds}s` : mode === "explain" ? "Preparing an explanation…" : "Reading your notes…"}</p>
           </div>
         )}
-        {turns.toReversed().map((turn, index) => (
-          <div className="chat-turn" key={turns.length - 1 - index}>
+        {visibleTurns.toReversed().map((turn, index) => (
+          <div className="chat-turn" key={`${mode}-${visibleTurns.length - 1 - index}`}>
             <p className="chat-question">{turn.question}</p>
             {turn.mode === "explain" ? (
               <div className="chat-explanation">
