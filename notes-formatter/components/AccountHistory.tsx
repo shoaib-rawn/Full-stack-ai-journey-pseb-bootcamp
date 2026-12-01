@@ -97,6 +97,7 @@ export default function AccountHistory() {
         {signup && <label>Name<input name="name" autoComplete="name" required maxLength={100} /></label>}
         <label>Email<input name="email" type="email" autoComplete="email" required maxLength={254} /></label>
         <label>Password<input name="password" type="password" autoComplete={signup ? "new-password" : "current-password"} required minLength={signup ? 10 : undefined} maxLength={128} /></label>
+        {!signup && <a href="/account/reset-password">Forgot password?</a>}
         <button disabled={busy} className="primary rounded-lg px-4 py-2">{busy ? "Please wait…" : signup ? "Create account" : "Sign in"}</button>
       </form>
     </>}
