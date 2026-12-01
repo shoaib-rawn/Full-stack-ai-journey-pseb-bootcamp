@@ -482,6 +482,7 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
           window.scrollTo(0, 0);
         }} />}
       </main>
+      <footer className="site-footer">© 2026 Shoaib Hassan · NotionPK. All rights reserved.</footer>
     </>
   );
 }

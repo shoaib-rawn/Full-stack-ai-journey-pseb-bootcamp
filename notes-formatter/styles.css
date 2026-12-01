@@ -400,6 +400,8 @@ body { background: radial-gradient(ellipse at 45% -10%, #ebe3ff 0, transparent 4
 [data-theme="night"] .workspace-steps li[data-done="true"] .workspace-step-icon { background: #275342; }
 
 .account-topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.site-footer { padding: 12px 16px; color: var(--muted); font-size: .75rem; text-align: center; }
+body:has(.workspace.chat-open) .site-footer { display: none; }
 .account-auth-card { max-width: 480px; padding: clamp(18px, 5vw, 30px); border: 1px solid var(--line); border-radius: 22px; background: var(--surface); box-shadow: 0 12px 30px #30234a18; animation: account-enter .28s ease-out; }
 .account-auth-card > p { margin: 0 0 16px; color: var(--muted); }
 .account-auth-card .notes-editor { max-width: none; margin-bottom: 0; }
