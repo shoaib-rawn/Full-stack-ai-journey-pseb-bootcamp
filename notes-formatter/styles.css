@@ -387,6 +387,19 @@ body { background: radial-gradient(ellipse at 45% -10%, #ebe3ff 0, transparent 4
 .guide-back { margin-bottom: 10px; font-size: .8rem; }
 .document-work-result h3 { margin: 0; font-size: 1rem; }
 .document-work-result > button { justify-self: start; }
+.document-dashboard { display: grid; gap: 10px; }
+.document-dashboard label { display: grid; gap: 4px; font-size: .8rem; }
+.document-dashboard input { min-width: 0; padding: 6px 8px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 7px; }
+.kpi-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); gap: 6px; margin: 0; }
+.kpi-metrics > div { padding: 8px; border-radius: 8px; background: var(--tint); color: var(--tint-ink); }
+.kpi-metrics dt { font-size: .75rem; }
+.kpi-metrics dd { margin: 0; font-weight: 700; }
+.kpi-chart { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.kpi-chart summary { display: flex; justify-content: space-between; gap: 8px; color: var(--ink); font-size: .82rem; }
+.kpi-chart summary::after { content: "▾"; }
+.kpi-bar { height: 5px; margin-top: 4px; border-radius: 99px; background: var(--tint); overflow: hidden; }
+.kpi-bar span { display: block; height: 100%; background: #6950cd; }
+.kpi-bar span[data-negative="true"] { background: #a95071; }
 .document-work-result[data-order="true"] { padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--subtle); }
 .document-work-result[data-order="true"] > h3 { padding-bottom: 8px; border-bottom: 1px dashed var(--line); color: var(--tint-ink); }
 .document-work-result[data-order="true"] > button { background: var(--tint); color: var(--tint-ink); }

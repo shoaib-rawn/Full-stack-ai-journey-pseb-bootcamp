@@ -1,9 +1,13 @@
 import type { FormattedNotes } from "./notes";
 
 export const maxWorkCharacters = 60_000;
-export type WorkMode = "calculate" | "study" | "order";
+export type WorkMode = "calculate" | "study" | "order" | "kpi";
 export type WorkSource = { label: string; excerpt: string };
-export type WorkResult = { notes: FormattedNotes; sources: WorkSource[] };
+export type Dashboard = {
+  metrics: { label: string; value: string }[];
+  rows: { label: string; value: string; magnitude: number; negative: boolean; citation: number }[];
+};
+export type WorkResult = { notes: FormattedNotes; sources: WorkSource[]; dashboard?: Dashboard };
 
 type Evidence = { passage: number; quote: string };
 const evidenceFields = { passage: { type: "integer" }, quote: { type: "string" } };
@@ -168,12 +172,13 @@ export function buildWorkResult(mode: WorkMode, output: unknown, passages: WorkS
       : "Payment unverified. This estimate uses the catalog prices."], bullets: [] });
     return { sources, notes: { title: "Order estimate", sections } };
   }
-  if (mode === "calculate") {
+  if (mode === "calculate" || mode === "kpi") {
     if (data.ready === false && textValue(data.reason, 800)) return { clarification: String(data.reason) };
     if (data.ready !== true || !Array.isArray(data.items) || !data.items.length || data.items.length > 40) throw new Error("Missing calculation inputs");
     let sum = zero;
     let unit: string | undefined;
     const seen = new Set<string>();
+    const values: { label: string; amount: bigint; citation: number }[] = [];
     const bullets = data.items.map((item) => {
       if (!item || !textValue(item.label, 150) || !textValue(item.amount, 32) || typeof item.unit !== "string" || item.unit.length > 12) throw new Error("Invalid calculation input");
       const citation = cite(item);
@@ -191,8 +196,31 @@ export function buildWorkResult(mode: WorkMode, output: unknown, passages: WorkS
       seen.add(key);
       const units = amountToUnits(amount);
       sum += units;
+      values.push({ label: String(item.label).trim(), amount: units, citation });
       return `${String(item.label).trim()} — ${formatUnits(units)}${unit ? " " + unit : ""} [${citation}]`;
     });
+    if (mode === "kpi") {
+      const count = BigInt(values.length);
+      const min = values.reduce((a, b) => a.amount <= b.amount ? a : b);
+      const max = values.reduce((a, b) => a.amount >= b.amount ? a : b);
+      const absolute = (value: bigint) => value < zero ? -value : value;
+      const largestMagnitude = absolute(min.amount) > absolute(max.amount) ? absolute(min.amount) : absolute(max.amount);
+      const average = ((absolute(sum) + count / BigInt(2)) / count) * (sum < zero ? BigInt(-1) : BigInt(1));
+      const display = (value: bigint) => `${formatUnits(value)}${unit ? " " + unit : ""}`;
+      const metrics = [
+        { label: "Entries", value: String(values.length) }, { label: "Total", value: display(sum) },
+        { label: "Average", value: display(average) }, { label: "Highest", value: display(max.amount) },
+        { label: "Lowest", value: display(min.amount) },
+      ];
+      const rows = values.map(({ label, amount, citation }) => ({
+        label, value: display(amount), citation, negative: amount < zero,
+        magnitude: largestMagnitude === zero ? 0 : Number(absolute(amount) * BigInt(1000) / largestMagnitude) / 10,
+      }));
+      return { sources, dashboard: { metrics, rows }, notes: { title: "Document KPI dashboard", sections: [
+        { heading: "Key indicators", paragraphs: [], bullets: metrics.map(({ label, value }) => `${label}: ${value}`) },
+        { heading: "Source-checked inputs", paragraphs: [], bullets },
+      ] } };
+    }
     return { sources, notes: { title: "Calculation report", sections: [
       { heading: "Total", paragraphs: [`${formatUnits(sum)}${unit ? " " + unit : ""}`], bullets: [] },
       { heading: "Inputs included in the sum", paragraphs: [], bullets },
