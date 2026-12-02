@@ -280,6 +280,10 @@ button.mobile-menu-toggle { display: none; }
 .vision-photo { display: block; margin: 0 auto 12px; border-radius: 50%; object-fit: cover; border: 3px solid white; box-shadow: 0 0 0 2px #d8c7f6; }
 .vision-dialog h2 { margin: 0 0 10px; font-size: 1.5rem; }
 .vision-dialog p { margin: 0 auto 14px; line-height: 1.55; }
+.vision-audience { display: grid; gap: 6px; margin: 0 0 16px; padding: 0; list-style: none; text-align: start; }
+.vision-audience li { padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+.vision-audience strong, .vision-audience span { display: block; }
+.vision-audience span { color: var(--muted); font-size: .85rem; }
 .vision-dialog .vision-signoff { margin-bottom: 4px; color: #523396; font-weight: 650; }
 .vision-dialog .vision-name { margin-bottom: 0; color: var(--muted); font-size: .875rem; }
 .download-dialog h2 { margin-top: 0; }
