@@ -2,6 +2,7 @@ import type { FormattedNotes } from "./notes";
 
 export const maxWorkCharacters = 60_000;
 export type WorkMode = "calculate" | "study" | "order" | "kpi";
+export const requestsOneOfEach = /\b(?:in\s*sab\s*(?:ka|ki|ko)|all (?:these|listed) items|one (?:pack )?of each)\b/iu;
 export type WorkSource = { label: string; excerpt: string };
 export type Dashboard = {
   metrics: { label: string; value: string }[];
@@ -121,6 +122,8 @@ export function buildWorkResult(mode: WorkMode, output: unknown, passages: WorkS
     const totals = new Map<string, bigint>();
     let proportional = false;
     const requestText = clean(request);
+    const oneOfEach = requestsOneOfEach.test(requestText);
+    const customer = requestText.match(/\b(?:mera naam|my name is)\s+([\p{L}][\p{L} .'-]{0,39}?)(?=\s+(?:he|hai|hun|hoon)\b|[,.!?]|$)/iu)?.[1]?.trim();
     for (const item of data.items) {
       if (!item || !textValue(item.label, 150) || !textValue(item.requested, 32) || !textValue(item.amount, 32) ||
         typeof item.currency !== "string" || item.currency.length > 12 || !textValue(item.basis, 32) || !textValue(item.basisUnit, 16) ||
@@ -133,23 +136,26 @@ export function buildWorkResult(mode: WorkMode, output: unknown, passages: WorkS
         Object.hasOwn(currencies, item.currency.toLowerCase()) ? currencies[item.currency.toLowerCase()] : undefined;
       const requestUnit = escapePattern(item.requestedUnit.trim());
       const requestQuantity = `${escapePattern(item.requested)}${requestUnit ? `\\s*${requestUnit}(?!\\p{L})` : ""}`;
+      const namedPack = oneOfEach && item.requested === "1" && /^pack$/i.test(item.requestedUnit) &&
+        requestText.toLowerCase().includes(clean(item.label).toLowerCase());
       if (currency === undefined || !quote.toLowerCase().includes(item.currency.toLowerCase()) || !containsNumber(quote, item.amount) ||
-        !new RegExp(`(?<![\\d.,+−-])${requestQuantity}(?!\\d|[.,]\\d)`, "iu").test(requestText)) {
+        (!namedPack && !new RegExp(`(?<![\\d.,+−-])${requestQuantity}(?!\\d|[.,]\\d)`, "iu").test(requestText))) {
         throw new Error("Unverified order price or quantity");
       }
       const basisUnit = escapePattern(item.basisUnit);
       const basisQuantity = `${escapePattern(item.basis)}\\s*${basisUnit}(?!\\p{L})`;
       const perUnit = item.basis === "1" && item.rate && new RegExp(`(?:/|\\bper\\s+)\\s*${basisUnit}(?!\\p{L})`, "iu").test(quote);
       if (!perUnit && !new RegExp(`(?<![\\d.,])${basisQuantity}`, "iu").test(quote)) throw new Error("Unverified catalog size");
-      const needed = quantity(item.requested, item.requestedUnit);
       const basis = quantity(item.basis, item.basisUnit);
+      const needed = namedPack ? basis : quantity(item.requested, item.requestedUnit);
       const amount = amountToUnits(item.amount);
       if (amount < zero) throw new Error("Invalid price");
       const label = String(item.label).trim();
       const key = label.toLowerCase();
       if (seen.has(key)) throw new Error("Duplicate order item");
       seen.add(key);
-      const requestSize = `${item.requested}${item.requestedUnit ? " " + item.requestedUnit : ""}`;
+      const requestSize = namedPack ? `1 pack (${item.basis} ${item.basisUnit})` :
+        `${item.requested}${item.requestedUnit ? " " + item.requestedUnit : ""}`;
       const rate = `${currency ? currency + " " : ""}${formatUnits(amount)} / ${item.basis} ${item.basisUnit}`;
       if (needed.family !== basis.family || (!perUnit && needed.value % basis.value !== zero)) {
         pending.push(`${label} — requested ${requestSize}; catalog lists ${rate} [${citation}]. Confirm a matching size or pack count.`);
@@ -170,14 +176,16 @@ export function buildWorkResult(mode: WorkMode, output: unknown, passages: WorkS
     }
     if (!orderLines.length && !pending.length) return { clarification: "Which products and quantities should I include?" };
     const sections: FormattedNotes["sections"] = [];
+    if (customer) sections.push({ heading: "Customer", paragraphs: [customer], bullets: [] });
     if (orderLines.length) sections.push({ heading: "Order details", paragraphs: [], bullets: orderLines.map((line) =>
       `${line.item} — ${line.quantity} · ${line.catalogPrice} · ${line.breakdown} = ${line.amount} [${line.citation}]`) },
       { heading: pending.length ? "Subtotal for confirmed sizes" : "Estimated total",
         paragraphs: [...totals].map(([currency, amount]) => currency ? `${currency} ${formatUnits(amount)}` : `${formatUnits(amount)} (currency not stated)`), bullets: [] });
     if (pending.length) sections.push({ heading: "Needs confirmation", paragraphs: [], bullets: pending });
-    sections.push({ heading: "Status", paragraphs: [proportional
+    sections.push({ heading: "Status", paragraphs: [oneOfEach ? "Estimate assumes one listed pack per requested item without a separate quantity." : "",
+      proportional
       ? "Payment unverified. Totals use proportional pricing where the catalog gives a unit rate. Confirm the price with the seller."
-      : "Payment unverified. This estimate uses the catalog prices."], bullets: [] });
+      : "Payment unverified. This estimate uses the catalog prices."].filter(Boolean), bullets: [] });
     return { sources, order: orderLines, notes: { title: "Order estimate", sections } };
   }
   if (mode === "calculate" || mode === "kpi") {

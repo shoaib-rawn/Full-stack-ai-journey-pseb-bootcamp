@@ -123,8 +123,10 @@ export default function DocumentChat({ text, open, onClose, headingRef, unreadab
         if (task === "study" && data.notes && unreadablePages.length) data.notes.sections.unshift({
           heading: "Document coverage", paragraphs: [`No selectable text on pages ${unreadablePages.join(", ")}. This pack covers the readable pages only.`], bullets: [],
         });
-        setTurns((previous) => [...previous, { question: current, mode: "document", answer: data.clarification,
-          report: data.notes, dashboard: data.dashboard, order: data.order, sources: data.sources ?? [] }]);
+        const result: Turn = { question: current, mode: "document", answer: data.clarification,
+          report: data.notes, dashboard: data.dashboard, order: data.order, sources: data.sources ?? [] };
+        setTurns((previous) => [...previous, result]);
+        if (data.notes && /\b(?:pdf|download|export)\b/iu.test(current)) setExportTurn(result);
       } else if (mode === "explain") {
         const explanation = data.explanation;
         if (!explanation || ![explanation.definition, explanation.example, explanation.realWorldScenario].every((value) => typeof value === "string" && value.trim())) {
@@ -168,9 +170,11 @@ export default function DocumentChat({ text, open, onClose, headingRef, unreadab
       const filename = turn.dashboard ? "NotionPK-kpi-report.pdf" : turn.report.title === "Order estimate" ? "NotionPK-order-estimate.pdf"
         : turn.report.title === "Calculation report" ? "NotionPK-calculation.pdf" : "NotionPK-study-pack.pdf";
       if (turn.order?.length) {
+        const customer = turn.report.sections.find((section) => section.heading === "Customer");
         const table: AnswerBlock = { kind: "table", headers: ["Item", "Quantity", "Calculation", "Amount"],
           rows: turn.order.map((line) => [line.item, line.quantity, line.breakdown, line.amount]) };
-        void downloadReport({ ...turn.report, sections: turn.report.sections.filter((section) => section.heading !== "Order details") }, filename, [table]);
+        const content: AnswerBlock[] = customer ? [{ kind: "paragraph", text: `Customer: ${customer.paragraphs[0]}` }, table] : [table];
+        void downloadReport({ ...turn.report, sections: turn.report.sections.filter((section) => !["Order details", "Customer"].includes(section.heading)) }, filename, content);
       } else void downloadReport(turn.report, filename);
     } else if (turn.mode === "document" && turn.answer) {
       void downloadReport({ title: "Nib's answer", sections: [] }, "NotionPK-answer.pdf", layoutNibAnswer(turn.answer));

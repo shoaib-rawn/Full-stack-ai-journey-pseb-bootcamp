@@ -1,5 +1,5 @@
 import { reserveAiRequest } from "../../../lib/ai-budget";
-import { buildWorkResult, maxWorkCharacters, workSchemas } from "../../../lib/document-work";
+import { buildWorkResult, maxWorkCharacters, requestsOneOfEach, workSchemas } from "../../../lib/document-work";
 import { geminiConfigurationError, geminiText, generateWithGemini } from "../../../lib/gemini";
 import { documentPassages } from "../../../lib/passages";
 
@@ -32,7 +32,10 @@ export async function POST(request: Request) {
       ? "Extract only products explicitly requested for this order. Match spelling variants or shortened product names when one catalog entry is the clear match, for example onion oil may match Onion Seed Oil when it is the only onion oil. Every requested product must appear in items or unmatched. A mismatch between requested volume and catalog pack size is NOT an unmatched product: include the matching entry with its exact catalog size and price even if the requested quantity is larger or smaller; code handles that mismatch. Copy requested digits and the exact unit spelling from the user's request, including typos such as litter. Copy the price digits and explicit currency from the catalog quote exactly; use an empty currency only if not stated in the quote. Do not infer currency. Copy the catalog size digits and unit spelling exactly. For a printed price per unit such as /L, set basis to 1 and rate to true. For a fixed pack such as 060 ML set basis to 060, basisUnit to ML, rate to false. Include the exact price and rate or pack size in each quote. Return unmatched strings for items without a unique product match, numeric quantity, or supported volume/piece unit. Do not calculate prices or invent payment, taxes, items or discounts."
       : "Create a study pack with 3 to 6 short revision topics and 3 to 6 practice questions with answers, using fewer for brief source material. Stay grounded in the file. Every topic and answer needs its own supporting quote and passage number.";
   try {
-    const response = await generateWithGemini(key, common + " " + task, JSON.stringify({
+    const packRule = mode === "order" && requestsOneOfEach.test(body.question)
+      ? " The user requests all items listed in their message. For each product explicitly named in the message with no separate purchase quantity, use requested='1' and requestedUnit='pack' and its one catalog pack price. Treat the sizes next to pasted catalog prices as pack sizes, not separate purchase quantities. Include each named product once, and no products from the catalog that were not named in the request. Ignore the requested customer name during extraction."
+      : "";
+    const response = await generateWithGemini(key, common + " " + task + packRule, JSON.stringify({
       request: body.question, excerpts: passages.map((source, i) => ({ ...source, passage: i + 1 })),
     }), request.signal, workSchemas[mode === "kpi" ? "calculate" : mode]);
     if (response.status === 429) {
