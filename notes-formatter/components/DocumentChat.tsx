@@ -5,6 +5,7 @@ import { findPassages } from "../lib/passages";
 import { postWithRetry, retryDelay } from "../lib/ai-retry";
 import { findGuideTopics, guideTopics } from "../lib/app-guide";
 import type { WorkMode, WorkResult } from "../lib/document-work";
+import { layoutNibAnswer, type AnswerBlock } from "../lib/nib-answer-layout";
 
 type Source = { label: string; excerpt: string };
 type Mode = "guide" | "document" | "explain";
@@ -33,6 +34,7 @@ export default function DocumentChat({ text, open, onClose, headingRef, unreadab
   const [question, setQuestion] = useState("");
   const [mode, setMode] = useState<Mode>("guide");
   const [turns, setTurns] = useState<Turn[]>([]);
+  const [exportTurn, setExportTurn] = useState<Turn | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [waitSeconds, setWaitSeconds] = useState(0);
@@ -69,6 +71,15 @@ export default function DocumentChat({ text, open, onClose, headingRef, unreadab
   async function ask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const requested = question.trim();
+    const command = requested.toLowerCase().replace(/[.!?]+$/g, "").trim();
+    if (mode !== "guide" && /^(?:please )?(?:(?:download|export|save)(?: (?:this|the|last|previous|answer|report|pack))*(?: as| to)?(?: a)? pdf(?: please)?|(?:make|give me)(?: a)? pdf(?: of (?:this|the last) (?:answer|report))?|(?:is(?:ka| ka| jawab ka) )?pdf (?:bana|de|download kara|export kar)(?: do)?|pdf)$/iu.test(command)) {
+      const latest = visibleTurns.at(-1);
+      if (!latest) { setError("Ask a question first to create an answer PDF."); return; }
+      setExportTurn(latest);
+      setQuestion("");
+      setError("");
+      return;
+    }
     const task = mode !== "document" ? undefined :
       /\bkpis?\b|\bdashboard\b|ڈیش بورڈ/iu.test(requested) ? "kpi" :
       /\b(?:purchase|buy|order|receipt|quotation|checkout|khareed\w*|kharid\w*)\b|رسید|خرید/iu.test(requested) ? "order" :
@@ -133,12 +144,10 @@ export default function DocumentChat({ text, open, onClose, headingRef, unreadab
     }
   }
 
-  async function downloadReport(report: WorkResult["notes"], sources: Source[], filename: string) {
+  async function downloadReport(report: WorkResult["notes"], filename: string, answerBlocks?: AnswerBlock[]) {
     try {
       const { makeNotePdf } = await import("../lib/note-pdf");
-      const blob = await makeNotePdf({ ...report, sections: [...report.sections, {
-        heading: "Source excerpts", paragraphs: [], bullets: sources.map(({ label, excerpt }, index) => `[${index + 1}] ${label}: ${excerpt}`),
-      }] }, true, true);
+      const blob = await makeNotePdf(report, true, true, answerBlocks);
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -149,6 +158,20 @@ export default function DocumentChat({ text, open, onClose, headingRef, unreadab
       if (historyMessage) setError(historyMessage);
     } catch {
       setError("Could not create the report PDF. Please try again.");
+    }
+  }
+
+  function downloadTurn(turn: Turn) {
+    if (turn.mode === "document" && turn.report) {
+      const filename = turn.dashboard ? "NotionPK-kpi-report.pdf" : turn.report.title === "Order estimate" ? "NotionPK-order-estimate.pdf"
+        : turn.report.title === "Calculation report" ? "NotionPK-calculation.pdf" : "NotionPK-study-pack.pdf";
+      void downloadReport(turn.report, filename);
+    } else if (turn.mode === "document" && turn.answer) {
+      void downloadReport({ title: "Nib's answer", sections: [] }, "NotionPK-answer.pdf", layoutNibAnswer(turn.answer));
+    } else if (turn.mode === "explain") {
+      const { definition, example, realWorldScenario } = turn.explanation;
+      const answer = `## Definition\n${definition}\n## Example\n${example}\n## Real-world scenario\n${realWorldScenario}`;
+      void downloadReport({ title: "Topic explanation", sections: [] }, "NotionPK-explanation.pdf", layoutNibAnswer(answer));
     }
   }
 
@@ -216,21 +239,8 @@ export default function DocumentChat({ text, open, onClose, headingRef, unreadab
                 {section.paragraphs.map((paragraph, j) => <p key={j}>{paragraph}</p>)}
                 {section.bullets.length > 0 && <ul>{section.bullets.map((bullet, j) => <li key={j}>{bullet}</li>)}</ul>}
               </section>)}
-              <button className="note-secondary" type="button" onClick={() => {
-                if (turn.report) void downloadReport(turn.report, turn.sources,
-                  turn.dashboard ? "NotionPK-kpi-report.pdf" : turn.report.title === "Order estimate" ? "NotionPK-order-estimate.pdf" :
-                    turn.report.title === "Calculation report" ? "NotionPK-calculation.pdf" : "NotionPK-study-pack.pdf");
-              }}>Download PDF</button>
-            </div> : <>
-              <p className="chat-answer" dir="auto">{turn.answer}</p>
-              {turn.answer && turn.sources.length > 0 && <button className="note-secondary" type="button" onClick={() => {
-                if (turn.answer) void downloadReport({
-                  title: "Document answer",
-                  sections: [{ heading: "Request", paragraphs: [turn.question], bullets: [] },
-                    { heading: "Nib's answer", paragraphs: [turn.answer], bullets: [] }],
-                }, turn.sources, "NotionPK-document-answer.pdf");
-              }}>Download answer PDF</button>}
-            </>}
+            </div> : <p className="chat-answer" dir="auto">{turn.answer}</p>}
+            {exportTurn === turn && <button className="note-secondary" type="button" onClick={() => downloadTurn(turn)}>Download PDF</button>}
             {(turn.mode === "document" || (turn.mode === "explain" && turn.documentNote) ? turn.sources : []).map((source, i) => (
               <details key={i}><summary>[{i + 1}] {source.label.replace(/^\[|\]$/g, "")}</summary><p>{source.excerpt}</p></details>
             ))}
