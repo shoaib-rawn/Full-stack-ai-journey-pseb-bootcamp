@@ -1,16 +1,32 @@
-import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream } from "pdf-lib";
+import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRef, type PDFObject } from "pdf-lib";
 
-export const maxCompressionInputBytes = 40 * 1024 * 1024;
-const firstTarget = 5 * 1024 * 1024;
+export const maxCompressionInputBytes = 100 * 1024 * 1024;
 const rounds = [
   { quality: 0.65, scale: 0.8 },
-  { quality: 0.46, scale: 0.55 },
-  { quality: 0.28, scale: 0.32 },
+  { quality: 0.43, scale: 0.52 },
+  { quality: 0.22, scale: 0.32 },
 ];
 export type CompressionProgress = { round: number; ratio: number; bestBytes: number; targetBytes: number };
 
 const imagePixelLimit = 16_000_000;
 const maxDecodedStreamBytes = 16 * 1024 * 1024;
+
+function pruneUnusedObjects(pdf: PDFDocument) {
+  const pending: (PDFObject | undefined)[] = Object.values(pdf.context.trailerInfo);
+  const visited = new Set<PDFObject>();
+  while (pending.length) {
+    const object = pending.pop();
+    if (!object || visited.has(object)) continue;
+    visited.add(object);
+    if (object instanceof PDFRef) pending.push(pdf.context.lookup(object));
+    else if (object instanceof PDFRawStream) pending.push(object.dict);
+    else if (object instanceof PDFDict) for (const [, value] of object.entries()) pending.push(value);
+    else if (object instanceof PDFArray) for (let i = 0; i < object.size(); i++) pending.push(object.get(i));
+  }
+  for (const [ref] of pdf.context.enumerateIndirectObjects()) {
+    if (!visited.has(ref)) pdf.context.delete(ref);
+  }
+}
 
 async function recompressStreams(pdf: PDFDocument, signal: AbortSignal) {
   if (typeof CompressionStream === "undefined") return;
@@ -82,15 +98,21 @@ async function smallerJpeg(object: PDFRawStream, jpeg: boolean, channels: number
   const bytes = object.getContents();
   const width = object.dict.lookupMaybe(PDFName.of("Width"), PDFNumber)?.asNumber() ?? 0;
   const height = object.dict.lookupMaybe(PDFName.of("Height"), PDFNumber)?.asNumber() ?? 0;
-  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 || width * height > imagePixelLimit) return null;
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 ||
+      width * height > (jpeg ? 64_000_000 : imagePixelLimit)) return null;
   const pixels = jpeg ? null : decodePixels(object, width, height, channels);
   if (!jpeg && !pixels) return null;
-  const bitmap = await createImageBitmap(pixels ?? new Blob([new Uint8Array(bytes)], { type: "image/jpeg" }));
+  const boundedScale = Math.min(scale, Math.sqrt(imagePixelLimit / (width * height)));
+  const resizeWidth = Math.max(1, Math.floor(width * boundedScale));
+  const resizeHeight = Math.max(1, Math.floor(height * boundedScale));
+  const bitmap = await createImageBitmap(pixels ?? new Blob([new Uint8Array(bytes)], { type: "image/jpeg" }), {
+    resizeWidth, resizeHeight, resizeQuality: "high", imageOrientation: "none",
+  });
   const canvas = document.createElement("canvas");
   try {
     if (bitmap.width * bitmap.height > imagePixelLimit) return null;
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
     const context = canvas.getContext("2d");
     if (!context) return null;
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
@@ -105,12 +127,15 @@ async function smallerJpeg(object: PDFRawStream, jpeg: boolean, channels: number
 }
 
 export async function compressUploadPdf(file: File, target: number, signal: AbortSignal, onProgress?: (progress: CompressionProgress) => void) {
-  if (file.size > maxCompressionInputBytes) throw new Error("This PDF is over the 40 MB browser compression limit.");
+  if (file.size > maxCompressionInputBytes) throw new Error("This PDF is over the 100 MB browser compression limit.");
   const pdf = await PDFDocument.load(await file.arrayBuffer(), { updateMetadata: false });
   signal.throwIfAborted();
   if (pdf.context.enumerateIndirectObjects().some(([, object]) =>
-    object instanceof PDFDict && object.has(PDFName.of("ByteRange")))) return file;
+    object instanceof PDFDict && object.has(PDFName.of("ByteRange")))) {
+    throw new Error("This PDF is digitally signed. Compress an unsigned copy to preserve the signature on the original.");
+  }
   onProgress?.({ round: 1, ratio: 0, bestBytes: file.size, targetBytes: target });
+  pruneUnusedObjects(pdf);
   await recompressStreams(pdf, signal);
   const images = pdf.context.enumerateIndirectObjects().flatMap(([ref, object]) => {
     if (!(object instanceof PDFRawStream)) return [];
@@ -137,12 +162,12 @@ export async function compressUploadPdf(file: File, target: number, signal: Abor
   }
   for (const [index, { quality, scale }] of rounds.entries()) {
     if (best.length <= target || !images.length) break;
-    const roundTarget = index === 0 && file.size > firstTarget ? firstTarget : target;
-    const report = (ratio: number) => onProgress?.({ round: index + 1, ratio, bestBytes: Math.min(file.size, best.length), targetBytes: roundTarget });
+    const adaptiveScale = index === 2 ? Math.min(scale, Math.max(0.09, scale * Math.sqrt(target / best.length))) : scale;
+    const report = (ratio: number) => onProgress?.({ round: index + 1, ratio, bestBytes: Math.min(file.size, best.length), targetBytes: target });
     report(0);
     for (const [imageIndex, { ref, object, jpeg, channels, hasRgbProfile }] of images.entries()) {
       signal.throwIfAborted();
-      const image = await smallerJpeg(object, jpeg, channels, quality, scale).catch(() => null);
+      const image = await smallerJpeg(object, jpeg, channels, quality, adaptiveScale).catch(() => null);
       if (image) {
         const dict = object.dict.clone();
         dict.set(PDFName.of("Length"), PDFNumber.of(image.bytes.length));

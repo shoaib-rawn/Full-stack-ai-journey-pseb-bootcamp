@@ -116,6 +116,7 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
   }
 
   function removeFile() {
+    setFallback(null);
     setDraftSourceName(null);
     setDownloadedSteps(null);
     setSourceFile(null);
@@ -155,6 +156,7 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
     try {
       setCompressing(true);
       setCompressionProgress(null);
+      setFallback(null);
       showStatus("Compressing in your browser…");
       const { compressUploadPdf } = await import("../lib/compress-upload-pdf");
       const file = await compressUploadPdf(oversizedPdf, maxDocumentUploadBytes, controller.signal, (progress) => {
@@ -164,11 +166,14 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
       if (file.size <= maxDocumentUploadBytes) {
         await loadFile(file, `Compressed to ${getFileDetails(file).sizeLabel} · Source preview ready`, oversizedPdf);
       } else {
-        showStatus(`Smallest result: ${getFileDetails(file).sizeLabel}. Upload requires 4 MB or less. Try a PDF with fewer pages or lower-resolution images.`, true);
+        if (file.size < oversizedPdf.size) {
+          setFallback({ url: URL.createObjectURL(file), name: file.name });
+        }
+        showStatus(`Smallest result: ${getFileDetails(file).sizeLabel}. PDF upload requires 4 MB or less. Split the PDF to continue.`, true);
       }
     } catch (error) {
       if (!controller.signal.aborted) {
-        showStatus(error instanceof Error && error.message.includes("40 MB")
+        showStatus(error instanceof Error && /^This PDF is (?:over the 100 MB|digitally signed)/.test(error.message)
           ? error.message : "Could not compress this PDF. Try an unlocked copy.", true);
       }
     } finally {
@@ -180,6 +185,7 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
   }
 
   async function loadFile(file: File, readyMessage = "Source preview ready", original = file) {
+    setFallback(null);
     setShowingPreview(false);
     setPreviewUnread(true);
     setDraftSourceName(null);
@@ -429,7 +435,7 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
       </ol>
       {!formatted && !textPreview && (localDraftsEnabled || fallback || draftMessage || accountDraftLoading) && <div className="draft-shortcuts">
         {localDraftsEnabled && !accountDraftLoading && <button type="button" className="note-secondary" disabled={draftBusy} onClick={() => draftAction("load")}>Open local draft</button>}
-        {fallback && <a className="note-secondary" href={fallback.url} download={fallback.name}>Download again</a>}
+        {fallback && <a className="note-secondary" href={fallback.url} download={fallback.name}>{oversizedPdf ? "Download best compressed copy" : "Download again"}</a>}
         {(accountDraftLoading || draftMessage) && <span role="status">{accountDraftLoading ? "Opening your saved draft…" : draftMessage}</span>}
       </div>}
       <button className="mobile-preview-toggle" id="toggle-preview" type="button" aria-controls="preview-panel" hidden={chatOpen}

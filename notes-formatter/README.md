@@ -29,7 +29,7 @@ From the `notes-formatter` folder, run `npm.cmd install` once and then `npm.cmd 
 ## What works today
 
 - Choose one PDF or DOCX up to 4 MiB, or TXT up to 10 MiB (labelled MB in the UI).
-- Oversized PDFs can use **Compress free** before upload. The browser recompresses compatible JPEG and Flate images with up to three passes while retaining searchable text. Round 1 aims for 5 MiB on larger files. Later rounds shrink images further toward the 4 MiB upload limit, so image detail can decrease. PDFs up to 40 MiB can be tried. The app reports the smallest result when it remains above the limit.
+- Oversized PDFs up to 100 MiB can use **Compress free** before upload. The browser removes unused PDF objects, recompresses compatible streams, and reduces compatible images in up to three rounds toward the 4 MiB upload limit. Searchable text is retained. Later rounds trade image detail for size. If the smallest result still exceeds the upload limit, the user can download the smaller copy when one was produced.
 - See its filename, extension and size; remove or replace it.
 - Reject empty files, unsupported extensions and oversized files.
 - Read UTF-8 TXT locally and extract text from PDF and DOCX through the server. PDF previews include page markers. Blank or scanned PDF pages are flagged.
