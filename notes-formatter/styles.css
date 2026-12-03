@@ -406,6 +406,8 @@ body { background: radial-gradient(ellipse at 45% -10%, #ebe3ff 0, transparent 4
 .kpi-bar span[data-negative="true"] { background: #a95071; }
 .document-work-result[data-order="true"] { padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--subtle); }
 .document-work-result[data-order="true"] > h3 { padding-bottom: 8px; border-bottom: 1px dashed var(--line); color: var(--tint-ink); }
+.order-line h4 { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; margin: 0; font-size: .9rem; }
+.order-line p { color: var(--muted); font-size: .8rem; }
 .document-work-result[data-order="true"] > button { background: var(--tint); color: var(--tint-ink); }
 .paper h4, .preview-toolbar h2, .chat-answer-label { color: var(--ink); }
 .paper-meta, #preview-content, .preview-caption { color: var(--muted); }

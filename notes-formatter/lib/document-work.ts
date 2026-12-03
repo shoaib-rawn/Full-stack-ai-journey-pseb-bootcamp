@@ -7,7 +7,8 @@ export type Dashboard = {
   metrics: { label: string; value: string }[];
   rows: { label: string; value: string; magnitude: number; negative: boolean; citation: number }[];
 };
-export type WorkResult = { notes: FormattedNotes; sources: WorkSource[]; dashboard?: Dashboard };
+export type OrderLine = { item: string; quantity: string; catalogPrice: string; breakdown: string; amount: string; citation: number };
+export type WorkResult = { notes: FormattedNotes; sources: WorkSource[]; dashboard?: Dashboard; order?: OrderLine[] };
 
 type Evidence = { passage: number; quote: string };
 const evidenceFields = { passage: { type: "integer" }, quote: { type: "string" } };
@@ -115,7 +116,7 @@ export function buildWorkResult(mode: WorkMode, output: unknown, passages: WorkS
         ? `${item} — possible catalog match: ${clean(candidates[0].quote)} [${cite(candidates[0])}]. Confirm the size or pack count.`
         : item;
     });
-    const orderLines: string[] = [];
+    const orderLines: OrderLine[] = [];
     const seen = new Set<string>();
     const totals = new Map<string, bigint>();
     let proportional = false;
@@ -159,18 +160,25 @@ export function buildWorkResult(mode: WorkMode, output: unknown, passages: WorkS
       const divisor = basis.value * BigInt(100);
       const lineAmount = ((amount * needed.value + divisor / BigInt(2)) / divisor) * BigInt(100);
       totals.set(currency, (totals.get(currency) ?? zero) + lineAmount);
-      orderLines.push(`${label} — ${requestSize} · Rate ${rate} · Amount ${currency ? currency + " " : ""}${formatUnits(lineAmount)} [${citation}]`);
+      const count = needed.value / basis.value;
+      const price = `${currency ? currency + " " : ""}${formatUnits(amount)}`;
+      const breakdown = perUnit
+        ? needed.value % basis.value === zero ? `${count} × ${price}` : `${requestSize} at ${rate}`
+        : `${count} ${count === BigInt(1) ? "pack" : "packs"} × ${price}`;
+      orderLines.push({ item: label, quantity: requestSize, catalogPrice: rate, breakdown,
+        amount: `${currency ? currency + " " : ""}${formatUnits(lineAmount)}`, citation });
     }
     if (!orderLines.length && !pending.length) return { clarification: "Which products and quantities should I include?" };
     const sections: FormattedNotes["sections"] = [];
-    if (orderLines.length) sections.push({ heading: "Order details", paragraphs: [], bullets: orderLines },
+    if (orderLines.length) sections.push({ heading: "Order details", paragraphs: [], bullets: orderLines.map((line) =>
+      `${line.item} — ${line.quantity} · ${line.catalogPrice} · ${line.breakdown} = ${line.amount} [${line.citation}]`) },
       { heading: pending.length ? "Subtotal for confirmed sizes" : "Estimated total",
         paragraphs: [...totals].map(([currency, amount]) => currency ? `${currency} ${formatUnits(amount)}` : `${formatUnits(amount)} (currency not stated)`), bullets: [] });
     if (pending.length) sections.push({ heading: "Needs confirmation", paragraphs: [], bullets: pending });
     sections.push({ heading: "Status", paragraphs: [proportional
       ? "Payment unverified. Totals use proportional pricing where the catalog gives a unit rate. Confirm the price with the seller."
       : "Payment unverified. This estimate uses the catalog prices."], bullets: [] });
-    return { sources, notes: { title: "Order estimate", sections } };
+    return { sources, order: orderLines, notes: { title: "Order estimate", sections } };
   }
   if (mode === "calculate" || mode === "kpi") {
     if (data.ready === false && textValue(data.reason, 800)) return { clarification: String(data.reason) };

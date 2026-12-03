@@ -18,7 +18,7 @@ const guideSteps = [
   { topic: 5, title: "Save and revisit", text: "Sign in to reopen drafts and available downloads later.", icon: "M6 4h12v16l-6-4-6 4V4Z" },
 ] as const;
 type Turn = { question: string; sources: Source[] } & (
-  { mode: "document"; answer?: string; report?: WorkResult["notes"]; dashboard?: WorkResult["dashboard"] } |
+  { mode: "document"; answer?: string; report?: WorkResult["notes"]; dashboard?: WorkResult["dashboard"]; order?: WorkResult["order"] } |
   { mode: "guide"; topics: ReturnType<typeof findGuideTopics>; reply?: string } |
   { mode: "explain"; explanation: Explanation; documentNote?: string }
 );
@@ -82,7 +82,9 @@ export default function DocumentChat({ text, open, onClose, headingRef, unreadab
     }
     const task = mode !== "document" ? undefined :
       /\bkpis?\b|\bdashboard\b|ڈیش بورڈ/iu.test(requested) ? "kpi" :
-      /\b(?:purchase|buy|order|receipt|quotation|checkout|khareed\w*|kharid\w*)\b|رسید|خرید/iu.test(requested) ? "order" :
+      /\b(?:purchase|buy|order|receipt|quotation|checkout|khareed\w*|kharid\w*)\b|رسید|خرید/iu.test(requested) ||
+      (/\d\s*(?:l|ml|lit(?:er|re|ter)s?|millilit(?:er|re)s?)\b/iu.test(requested) &&
+       /\b(?:price|cost|total|kitn[aeiy]|qeemat|keemat|rate|estimate|chahiye)\b|قیمت|کتنے/iu.test(requested)) ? "order" :
       /\bstudy pack\b|\bexam prep(?:aration)?\b|\bexam (?:ki )?tayyari\b|امتحان کی تیاری/iu.test(requested) ? "study" :
       /\bcalculate\b|\badd up\b|\bsum (?:up|the|all)\b|\btotal (?:nikaal\w*|nikal\w*|karo)\b|جمع (?:کرو|کریں)/iu.test(requested) ? "calculate" : undefined;
     await run(task);
@@ -122,7 +124,7 @@ export default function DocumentChat({ text, open, onClose, headingRef, unreadab
           heading: "Document coverage", paragraphs: [`No selectable text on pages ${unreadablePages.join(", ")}. This pack covers the readable pages only.`], bullets: [],
         });
         setTurns((previous) => [...previous, { question: current, mode: "document", answer: data.clarification,
-          report: data.notes, dashboard: data.dashboard, sources: data.sources ?? [] }]);
+          report: data.notes, dashboard: data.dashboard, order: data.order, sources: data.sources ?? [] }]);
       } else if (mode === "explain") {
         const explanation = data.explanation;
         if (!explanation || ![explanation.definition, explanation.example, explanation.realWorldScenario].every((value) => typeof value === "string" && value.trim())) {
@@ -165,7 +167,11 @@ export default function DocumentChat({ text, open, onClose, headingRef, unreadab
     if (turn.mode === "document" && turn.report) {
       const filename = turn.dashboard ? "NotionPK-kpi-report.pdf" : turn.report.title === "Order estimate" ? "NotionPK-order-estimate.pdf"
         : turn.report.title === "Calculation report" ? "NotionPK-calculation.pdf" : "NotionPK-study-pack.pdf";
-      void downloadReport(turn.report, filename);
+      if (turn.order?.length) {
+        const table: AnswerBlock = { kind: "table", headers: ["Item", "Quantity", "Calculation", "Amount"],
+          rows: turn.order.map((line) => [line.item, line.quantity, line.breakdown, line.amount]) };
+        void downloadReport({ ...turn.report, sections: turn.report.sections.filter((section) => section.heading !== "Order details") }, filename, [table]);
+      } else void downloadReport(turn.report, filename);
     } else if (turn.mode === "document" && turn.answer) {
       void downloadReport({ title: "Nib's answer", sections: [] }, "NotionPK-answer.pdf", layoutNibAnswer(turn.answer));
     } else if (turn.mode === "explain") {
@@ -234,7 +240,12 @@ export default function DocumentChat({ text, open, onClose, headingRef, unreadab
             ) : turn.report ? <div className="chat-explanation document-work-result" data-order={turn.report.title === "Order estimate"} dir="auto">
               <h3>{turn.report.title}</h3>
               {turn.dashboard && <DocumentDashboard dashboard={turn.dashboard} sources={turn.sources} />}
-              {!turn.dashboard && turn.report.sections.map((section, i) => <section key={i}>
+              {turn.order?.map((line) => <section className="order-line" key={line.item}>
+                <h4>{line.item}<strong>{line.amount}</strong></h4>
+                <p>{line.quantity} · Catalog price {line.catalogPrice} [{line.citation}]</p>
+                <p>{line.breakdown}</p>
+              </section>)}
+              {!turn.dashboard && turn.report.sections.filter((section) => !turn.order?.length || section.heading !== "Order details").map((section, i) => <section key={i}>
                 <h4 className="chat-answer-label">{section.heading}</h4>
                 {section.paragraphs.map((paragraph, j) => <p key={j}>{paragraph}</p>)}
                 {section.bullets.length > 0 && <ul>{section.bullets.map((bullet, j) => <li key={j}>{bullet}</li>)}</ul>}
