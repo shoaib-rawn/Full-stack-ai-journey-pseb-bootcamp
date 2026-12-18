@@ -484,3 +484,14 @@ body:has(.workspace.chat-open) .site-footer { display: none; }
   .action-spinner, .primary[aria-busy="true"]::before, .upload-area[data-reading="true"] .upload-illustration,
   .workspace-steps li[data-done="true"] .workspace-step-icon, .account-auth-card { animation: none; }
 }
+
+/* Signed-in user's name */
+.account-greeting {
+  align-self: center;
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.account-welcome span { opacity: 0.7; }
