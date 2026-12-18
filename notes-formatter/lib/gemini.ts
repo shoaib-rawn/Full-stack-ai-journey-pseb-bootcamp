@@ -24,6 +24,19 @@ export function geminiConfigurationError(response: Response) {
   return null;
 }
 
+/** Gemini puts the wait time in the error body (RetryInfo.retryDelay, e.g. "23s"), not in a header. */
+export async function geminiRetrySeconds(response: Response): Promise<string | null> {
+  try {
+    const body = await response.json();
+    const details = body?.error?.details as { "@type"?: string; retryDelay?: string }[] | undefined;
+    const delay = details?.find((detail) => detail["@type"]?.endsWith("RetryInfo"))?.retryDelay;
+    const seconds = delay ? Number.parseFloat(delay) : NaN;
+    return Number.isFinite(seconds) && seconds >= 0 ? String(Math.ceil(seconds)) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function geminiText(response: Response) {
   const result = await response.json();
   const candidate = result.candidates?.[0];
