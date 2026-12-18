@@ -1,5 +1,5 @@
 import { formatInstructions, isFormat, isFormattedNotes, maxFormatCharacters, sourceNotesSchema } from "../../../lib/notes";
-import { geminiConfigurationError, generateWithGemini, geminiText } from "../../../lib/gemini";
+import { geminiConfigurationError, generateWithGemini, geminiRetrySeconds, geminiText } from "../../../lib/gemini";
 import { reserveAiRequest } from "../../../lib/ai-budget";
 
 export async function POST(request: Request) {
@@ -31,7 +31,7 @@ export async function POST(request: Request) {
       " In mainIdea, write one short sentence explaining what the provided source is about, naming the concrete subject and purpose when the text supports them. For a table or list, identify what the entries represent. Do not guess from a filename or add a Main idea section to sections. If the subject is unclear, say so.",
       payload.text, request.signal, sourceNotesSchema);
     if (response.status === 429) {
-      const retryAfter = response.headers.get("retry-after");
+      const retryAfter = response.headers.get("retry-after") ?? await geminiRetrySeconds(response);
       return Response.json({ error: "Gemini's usage limit is still active. Retry after the limit resets." }, {
         status: 429,
         headers: retryAfter ? { "Retry-After": retryAfter } : undefined,
