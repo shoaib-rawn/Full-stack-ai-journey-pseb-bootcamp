@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import ThemeToggle from "./ThemeToggle";
+import { clearWorkspaceDraft } from "../lib/workspace-draft";
 
 type Entry = { id: string; name: string; date: string; bytes?: number; available?: boolean; download_name?: string };
 type History = { drafts: Entry[]; downloads: Entry[]; hasMore: boolean };
@@ -25,6 +26,17 @@ export default function AccountHistory() {
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [history, setHistory] = useState<History | null>(null);
+  const [user, setUser] = useState<{ name: string; email: string } | null>(null);
+
+  useEffect(() => {
+    if (!signedIn) return;
+    let active = true;
+    import("../lib/account-client").then(({ authClient }) => authClient.getSession()).then((session) => {
+      const account = session.data?.user;
+      if (active && account) setUser({ name: account.name?.trim() || account.email.split("@")[0], email: account.email });
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [signedIn]);
 
   useEffect(() => {
     let active = true;
@@ -78,6 +90,7 @@ export default function AccountHistory() {
         method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
       });
       if (!response.ok) throw new Error("Sign-out failed");
+      await clearWorkspaceDraft().catch(() => undefined);
       window.location.assign("/");
     } catch {
       setMessage("Could not sign out. Please try again.");
@@ -88,6 +101,7 @@ export default function AccountHistory() {
   return <div className="account-page">
     <div className="account-topbar"><a href="/">← Back to NotionPK</a><ThemeToggle /></div>
     <h1>My notes &amp; history</h1>
+    {signedIn && user && <p className="account-welcome">Welcome, <strong>{user.name}</strong> <span>({user.email})</span></p>}
     {signedIn === null && !message && <p role="status">Opening account…</p>}
     {signedIn === false && <section className="account-auth-card" aria-label="Account access">
       <p>Sign in to see your saved drafts and download history. You can use NotionPK as a guest anytime.</p>
