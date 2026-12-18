@@ -1,4 +1,4 @@
-import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRef, type PDFObject } from "pdf-lib";
+import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRawStream, PDFRef, PDFString, type PDFObject } from "pdf-lib";
 
 export const maxCompressionInputBytes = 100 * 1024 * 1024;
 const rounds = [
@@ -9,6 +9,48 @@ const rounds = [
 export type CompressionProgress = { round: number; ratio: number; bestBytes: number; targetBytes: number };
 
 const imagePixelLimit = 16_000_000;
+// Smallest image scale the last round may use while it keeps trying to reach the target.
+const minimumScale = 0.06;
+const extraFinalPasses = 3;
+
+type ImageColor = {
+  channels: number; // Components stored in the stream (1 for an indexed image).
+  palette?: { bytes: Uint8Array; channels: number; highest: number };
+  output?: PDFObject; // Colour space to keep for the JPEG; DeviceRGB when unset.
+};
+
+function colorSpaceInfo(pdf: PDFDocument, value: PDFObject | undefined, jpeg: boolean, nested = false): ImageColor | null {
+  const space = value instanceof PDFRef ? pdf.context.lookup(value) : value;
+  if (space instanceof PDFName) {
+    const name = space.toString();
+    return name === "/DeviceRGB" ? { channels: 3 } : name === "/DeviceGray" ? { channels: 1 } : null;
+  }
+  if (!(space instanceof PDFArray) || space.size() < 2) return null;
+  const family = space.get(0)?.toString();
+  if (family === "/ICCBased") {
+    const profile = pdf.context.lookup(space.get(1));
+    const components = profile instanceof PDFRawStream ? profile.dict.lookupMaybe(PDFName.of("N"), PDFNumber)?.asNumber() : undefined;
+    // An RGB profile stays with the JPEG. Grey becomes RGB because the browser writes 3-channel JPEGs.
+    return components === 3 ? { channels: 3, output: space } : components === 1 ? { channels: 1 } : null;
+  }
+  if (family === "/Indexed" && !jpeg && !nested && space.size() === 4) {
+    const base = colorSpaceInfo(pdf, space.get(1), jpeg, true);
+    const highest = space.lookupMaybe(2, PDFNumber)?.asNumber();
+    if (!base || base.palette || highest === undefined || !Number.isInteger(highest) || highest < 0 || highest > 255) return null;
+    const lookup = space.lookup(3);
+    let bytes: Uint8Array | undefined;
+    try {
+      bytes = lookup instanceof PDFHexString || lookup instanceof PDFString ? lookup.asBytes()
+        : lookup instanceof PDFRawStream ? decodePDFRawStream(lookup).decode() : undefined;
+    } catch {
+      return null;
+    }
+    if (!bytes || bytes.length < (highest + 1) * base.channels) return null;
+    return { channels: 1, palette: { bytes, channels: base.channels, highest }, output: base.output };
+  }
+  return null;
+}
+
 const maxDecodedStreamBytes = 16 * 1024 * 1024;
 
 function pruneUnusedObjects(pdf: PDFDocument) {
@@ -59,7 +101,7 @@ function paeth(left: number, above: number, diagonal: number) {
   return a <= b && a <= c ? left : b <= c ? above : diagonal;
 }
 
-function decodePixels(object: PDFRawStream, width: number, height: number, channels: number) {
+function decodePixels(object: PDFRawStream, width: number, height: number, { channels, palette }: ImageColor) {
   const parameters = object.dict.lookupMaybe(PDFName.of("DecodeParms"), PDFDict);
   const parameter = (name: string, fallback: number) => parameters?.lookupMaybe(PDFName.of(name), PDFNumber)?.asNumber() ?? fallback;
   const predictor = parameter("Predictor", 1);
@@ -84,23 +126,25 @@ function decodePixels(object: PDFRawStream, width: number, height: number, chann
     }
   }
   const rgba = new Uint8ClampedArray(width * height * 4);
+  const colors = palette?.bytes ?? pixels;
+  const colorChannels = palette?.channels ?? channels;
   for (let pixel = 0; pixel < width * height; pixel += 1) {
-    const source = pixel * channels;
-    rgba[pixel * 4] = pixels[source];
-    rgba[pixel * 4 + 1] = pixels[source + (channels === 3 ? 1 : 0)];
-    rgba[pixel * 4 + 2] = pixels[source + (channels === 3 ? 2 : 0)];
+    const source = (palette ? Math.min(pixels[pixel], palette.highest) : pixel) * colorChannels;
+    rgba[pixel * 4] = colors[source];
+    rgba[pixel * 4 + 1] = colors[source + (colorChannels === 3 ? 1 : 0)];
+    rgba[pixel * 4 + 2] = colors[source + (colorChannels === 3 ? 2 : 0)];
     rgba[pixel * 4 + 3] = 255;
   }
   return new ImageData(rgba, width, height);
 }
 
-async function smallerJpeg(object: PDFRawStream, jpeg: boolean, channels: number, quality: number, scale: number) {
+async function smallerJpeg(object: PDFRawStream, jpeg: boolean, color: ImageColor, quality: number, scale: number) {
   const bytes = object.getContents();
   const width = object.dict.lookupMaybe(PDFName.of("Width"), PDFNumber)?.asNumber() ?? 0;
   const height = object.dict.lookupMaybe(PDFName.of("Height"), PDFNumber)?.asNumber() ?? 0;
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 ||
       width * height > (jpeg ? 64_000_000 : imagePixelLimit)) return null;
-  const pixels = jpeg ? null : decodePixels(object, width, height, channels);
+  const pixels = jpeg ? null : decodePixels(object, width, height, color);
   if (!jpeg && !pixels) return null;
   const boundedScale = Math.min(scale, Math.sqrt(imagePixelLimit / (width * height)));
   const resizeWidth = Math.max(1, Math.floor(width * boundedScale));
@@ -137,51 +181,82 @@ export async function compressUploadPdf(file: File, target: number, signal: Abor
   onProgress?.({ round: 1, ratio: 0, bestBytes: file.size, targetBytes: target });
   pruneUnusedObjects(pdf);
   await recompressStreams(pdf, signal);
+  // Soft masks and stencil masks must stay greyscale and lossless, so they are never re-encoded.
+  const masks = new Set<PDFObject>();
+  for (const [, object] of pdf.context.enumerateIndirectObjects()) {
+    if (!(object instanceof PDFRawStream)) continue;
+    for (const key of ["SMask", "Mask"]) {
+      const value = object.dict.get(PDFName.of(key));
+      if (value instanceof PDFRef) masks.add(value);
+    }
+  }
   const images = pdf.context.enumerateIndirectObjects().flatMap(([ref, object]) => {
-    if (!(object instanceof PDFRawStream)) return [];
+    if (!(object instanceof PDFRawStream) || masks.has(ref)) return [];
     const { dict } = object;
     const name = (key: string) => dict.get(PDFName.of(key))?.toString();
-    // Preserve special colour spaces, decoding rules and image masks.
-    const specialDecoding = ["Mask", "SMask", "Decode", "ImageMask"].some((key) => dict.has(PDFName.of(key)));
+    // A soft mask or stencil mask can keep its own size, so the image beside it may shrink.
+    // Colour-key masks, custom decode arrays and stencil images depend on exact samples and stay untouched.
+    const specialDecoding = ["Decode", "ImageMask"].some((key) => dict.has(PDFName.of(key))) ||
+      dict.lookup(PDFName.of("Mask")) instanceof PDFArray;
     const jpeg = name("Filter") === "/DCTDecode";
     const flate = name("Filter") === "/FlateDecode";
-    const colorSpace = dict.lookup(PDFName.of("ColorSpace"));
-    const profile = jpeg && colorSpace instanceof PDFArray && colorSpace.size() === 2 &&
-      colorSpace.get(0)?.toString() === "/ICCBased" ? pdf.context.lookup(colorSpace.get(1)) : undefined;
-    const hasRgbProfile = profile instanceof PDFRawStream &&
-      profile.dict.get(PDFName.of("N"))?.toString() === "3";
-    const channels = name("ColorSpace") === "/DeviceRGB" || hasRgbProfile ? 3 : name("ColorSpace") === "/DeviceGray" ? 1 : 0;
-    if (name("Subtype") !== "/Image" || (!jpeg && !flate) || !channels ||
-        name("BitsPerComponent") !== "8" || specialDecoding || (jpeg && dict.has(PDFName.of("DecodeParms")))) return [];
-    return [{ ref, object, jpeg, channels, hasRgbProfile }];
+    if (name("Subtype") !== "/Image" || (!jpeg && !flate) || name("BitsPerComponent") !== "8" ||
+        specialDecoding || (jpeg && dict.has(PDFName.of("DecodeParms")))) return [];
+    const color = colorSpaceInfo(pdf, dict.get(PDFName.of("ColorSpace")), jpeg);
+    if (!color) return [];
+    return [{ ref, object, jpeg, color }];
   });
+  const imageBytes = () => images.reduce((total, { ref }) => {
+    const current = pdf.context.lookup(ref);
+    return total + (current instanceof PDFRawStream ? current.getContentsSize() : 0);
+  }, 0);
 
   let best = await pdf.save({ useObjectStreams: true });
   if (best.length <= target || !images.length) {
     onProgress?.({ round: 1, ratio: 1, bestBytes: Math.min(file.size, best.length), targetBytes: target });
   }
-  for (const [index, { quality, scale }] of rounds.entries()) {
+  let saved = best.length;
+  let previousScale = 1;
+  for (const [index, round] of rounds.entries()) {
     if (best.length <= target || !images.length) break;
-    const adaptiveScale = index === 2 ? Math.min(scale, Math.max(0.09, scale * Math.sqrt(target / best.length))) : scale;
     const report = (ratio: number) => onProgress?.({ round: index + 1, ratio, bestBytes: Math.min(file.size, best.length), targetBytes: target });
+    const finalRound = index === rounds.length - 1;
+    let scale = round.scale;
     report(0);
-    for (const [imageIndex, { ref, object, jpeg, channels, hasRgbProfile }] of images.entries()) {
-      signal.throwIfAborted();
-      const image = await smallerJpeg(object, jpeg, channels, quality, adaptiveScale).catch(() => null);
-      if (image) {
-        const dict = object.dict.clone();
-        dict.set(PDFName.of("Length"), PDFNumber.of(image.bytes.length));
-        dict.set(PDFName.of("Width"), PDFNumber.of(image.width));
-        dict.set(PDFName.of("Height"), PDFNumber.of(image.height));
-        dict.set(PDFName.of("Filter"), PDFName.of("DCTDecode"));
-        if (!hasRgbProfile) dict.set(PDFName.of("ColorSpace"), PDFName.of("DeviceRGB"));
-        dict.delete(PDFName.of("DecodeParms"));
-        pdf.context.assign(ref, PDFRawStream.of(dict, image.bytes));
+    // The last round sizes images from what is left after text, fonts and vectors, then retries smaller until it fits.
+    for (let pass = 0; pass <= (finalRound ? extraFinalPasses : 0); pass += 1) {
+      if (finalRound) {
+        const current = imageBytes();
+        const budget = target - (saved - current);
+        // JPEG size follows pixel count, so shrink by the square root of what still has to go.
+        const fit = budget > 0 && current > 0 ? Math.sqrt(budget / current) * 0.9 : 0;
+        const nextScale = Math.max(minimumScale, Math.min(pass ? previousScale * 0.85 : previousScale, previousScale * fit));
+        if (pass && nextScale >= previousScale * 0.97) break;
+        scale = nextScale;
       }
-      report((imageIndex + 1) / (images.length + 1));
+      for (const [imageIndex, { ref, object, jpeg, color }] of images.entries()) {
+        signal.throwIfAborted();
+        // The final round first keeps the previous quality and only shrinks; later passes also lower quality.
+        const quality = finalRound && pass === 0 && index > 0 ? rounds[index - 1].quality : round.quality;
+        const image = await smallerJpeg(object, jpeg, color, quality, scale).catch(() => null);
+        if (image) {
+          const dict = object.dict.clone();
+          dict.set(PDFName.of("Length"), PDFNumber.of(image.bytes.length));
+          dict.set(PDFName.of("Width"), PDFNumber.of(image.width));
+          dict.set(PDFName.of("Height"), PDFNumber.of(image.height));
+          dict.set(PDFName.of("Filter"), PDFName.of("DCTDecode"));
+          dict.set(PDFName.of("ColorSpace"), color.output ?? PDFName.of("DeviceRGB"));
+          dict.delete(PDFName.of("DecodeParms"));
+          pdf.context.assign(ref, PDFRawStream.of(dict, image.bytes));
+        }
+        report((imageIndex + 1) / (images.length + 1));
+      }
+      const candidate = await pdf.save({ useObjectStreams: true });
+      saved = candidate.length;
+      previousScale = scale;
+      if (candidate.length < best.length) best = candidate;
+      if (best.length <= target || scale <= minimumScale) break;
     }
-    const candidate = await pdf.save({ useObjectStreams: true });
-    if (candidate.length < best.length) best = candidate;
     report(1);
     // Keep the measured result visible before advancing to the next round.
     if (onProgress) await new Promise<void>((resolve) => setTimeout(resolve, 650));
