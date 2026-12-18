@@ -6,12 +6,22 @@ const rounds = [
   { quality: 0.43, scale: 0.52 },
   { quality: 0.22, scale: 0.32 },
 ];
-export type CompressionProgress = { round: number; ratio: number; bestBytes: number; targetBytes: number };
+export type CompressionProgress = {
+  round: number;
+  ratio: number;
+  bestBytes: number;
+  targetBytes: number;
+  // Images the compressor may re-encode. 0 means only lossless steps can run.
+  compressibleImages?: number;
+};
 
 const imagePixelLimit = 16_000_000;
 // Smallest image scale the last round may use while it keeps trying to reach the target.
 const minimumScale = 0.06;
 const extraFinalPasses = 3;
+const maxDecodedStreamBytes = 16 * 1024 * 1024;
+// Streams smaller than this are not worth hashing for de-duplication.
+const minimumDedupeBytes = 4096;
 
 type ImageColor = {
   channels: number; // Components stored in the stream (1 for an indexed image).
@@ -19,19 +29,50 @@ type ImageColor = {
   output?: PDFObject; // Colour space to keep for the JPEG; DeviceRGB when unset.
 };
 
+function lookupName(dict: PDFDict, key: string) {
+  return dict.lookup(PDFName.of(key))?.toString();
+}
+
+function numberValue(dict: PDFDict | undefined, key: string) {
+  const value = dict?.lookup(PDFName.of(key));
+  return value instanceof PDFNumber ? value.asNumber() : undefined;
+}
+
+// Accepts /Filter as a name or a one-item array such as [/DCTDecode]. Filter chains return undefined.
+function singleFilter(dict: PDFDict) {
+  const value = dict.lookup(PDFName.of("Filter"));
+  if (value instanceof PDFName) return value.toString();
+  if (value instanceof PDFArray && value.size() === 1) return value.lookup(0)?.toString();
+  return undefined;
+}
+
+// DecodeParms can be a dictionary or a one-item array that matches a one-item filter array.
+function decodeParms(dict: PDFDict) {
+  const value = dict.lookup(PDFName.of("DecodeParms"));
+  const first = value instanceof PDFArray ? value.lookup(0) : value;
+  return first instanceof PDFDict ? first : undefined;
+}
+
 function colorSpaceInfo(pdf: PDFDocument, value: PDFObject | undefined, jpeg: boolean, nested = false): ImageColor | null {
   const space = value instanceof PDFRef ? pdf.context.lookup(value) : value;
   if (space instanceof PDFName) {
     const name = space.toString();
-    return name === "/DeviceRGB" ? { channels: 3 } : name === "/DeviceGray" ? { channels: 1 } : null;
+    if (name === "/DeviceRGB") return { channels: 3 };
+    if (name === "/DeviceGray") return { channels: 1 };
+    // The browser decodes CMYK JPEGs itself; the result is written back as RGB.
+    if (name === "/DeviceCMYK" && jpeg) return { channels: 4 };
+    return null;
   }
   if (!(space instanceof PDFArray) || space.size() < 2) return null;
   const family = space.get(0)?.toString();
   if (family === "/ICCBased") {
     const profile = pdf.context.lookup(space.get(1));
-    const components = profile instanceof PDFRawStream ? profile.dict.lookupMaybe(PDFName.of("N"), PDFNumber)?.asNumber() : undefined;
+    const components = profile instanceof PDFRawStream ? numberValue(profile.dict, "N") : undefined;
     // An RGB profile stays with the JPEG. Grey becomes RGB because the browser writes 3-channel JPEGs.
-    return components === 3 ? { channels: 3, output: space } : components === 1 ? { channels: 1 } : null;
+    if (components === 3) return { channels: 3, output: space };
+    if (components === 1) return { channels: 1 };
+    if (components === 4 && jpeg) return { channels: 4 };
+    return null;
   }
   if (family === "/Indexed" && !jpeg && !nested && space.size() === 4) {
     const base = colorSpaceInfo(pdf, space.get(1), jpeg, true);
@@ -51,8 +92,6 @@ function colorSpaceInfo(pdf: PDFDocument, value: PDFObject | undefined, jpeg: bo
   return null;
 }
 
-const maxDecodedStreamBytes = 16 * 1024 * 1024;
-
 function pruneUnusedObjects(pdf: PDFDocument) {
   const pending: (PDFObject | undefined)[] = Object.values(pdf.context.trailerInfo);
   const visited = new Set<PDFObject>();
@@ -70,14 +109,51 @@ function pruneUnusedObjects(pdf: PDFDocument) {
   }
 }
 
+// Merged PDFs often embed the same logo, background or font many times.
+// Byte-identical streams with identical dictionaries are pointed at one copy; pruning removes the rest.
+async function dedupeStreams(pdf: PDFDocument, signal: AbortSignal) {
+  const canonical = new Map<string, PDFRef>();
+  const replace = new Map<PDFRef, PDFRef>();
+
+  for (const [ref, object] of pdf.context.enumerateIndirectObjects()) {
+    signal.throwIfAborted();
+    if (!(object instanceof PDFRawStream) || object.getContentsSize() < minimumDedupeBytes) continue;
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(object.getContents())));
+    const key = `${object.dict.toString()}:${Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+    const first = canonical.get(key);
+    if (first) replace.set(ref, first);
+    else canonical.set(key, ref);
+  }
+  if (!replace.size) return;
+
+  // Direct objects cannot form cycles, and references are visited as their own indirect objects.
+  const visit = (value: PDFObject | undefined): void => {
+    if (value instanceof PDFRawStream) return visit(value.dict);
+    if (value instanceof PDFDict) {
+      for (const [key, child] of value.entries()) {
+        const target = child instanceof PDFRef ? replace.get(child) : undefined;
+        if (target) value.set(key, target);
+        else visit(child);
+      }
+    } else if (value instanceof PDFArray) {
+      for (let i = 0; i < value.size(); i++) {
+        const child = value.get(i);
+        const target = child instanceof PDFRef ? replace.get(child) : undefined;
+        if (target) value.set(i, target);
+        else visit(child);
+      }
+    }
+  };
+  for (const [, object] of pdf.context.enumerateIndirectObjects()) visit(object);
+}
+
 async function recompressStreams(pdf: PDFDocument, signal: AbortSignal) {
   if (typeof CompressionStream === "undefined") return;
-  const filter = PDFName.of("Filter");
   const length = PDFName.of("Length");
   for (const [ref, object] of pdf.context.enumerateIndirectObjects()) {
     signal.throwIfAborted();
     if (!(object instanceof PDFRawStream) || object.getContentsSize() < 1024 ||
-        object.dict.get(filter)?.toString() !== "/FlateDecode") continue;
+        singleFilter(object.dict) !== "/FlateDecode") continue;
     try {
       // Re-encode stream bytes without changing vector operators, pixels, or predictor settings.
       const decoded = decodePDFRawStream(object).getBytes(maxDecodedStreamBytes + 1);
@@ -102,8 +178,8 @@ function paeth(left: number, above: number, diagonal: number) {
 }
 
 function decodePixels(object: PDFRawStream, width: number, height: number, { channels, palette }: ImageColor) {
-  const parameters = object.dict.lookupMaybe(PDFName.of("DecodeParms"), PDFDict);
-  const parameter = (name: string, fallback: number) => parameters?.lookupMaybe(PDFName.of(name), PDFNumber)?.asNumber() ?? fallback;
+  const parameters = decodeParms(object.dict);
+  const parameter = (name: string, fallback: number) => numberValue(parameters, name) ?? fallback;
   const predictor = parameter("Predictor", 1);
   if (predictor !== 1 && (predictor < 10 || predictor > 15 || parameter("Colors", 1) !== channels ||
     parameter("Columns", 1) !== width || parameter("BitsPerComponent", 8) !== 8)) return null;
@@ -140,8 +216,8 @@ function decodePixels(object: PDFRawStream, width: number, height: number, { cha
 
 async function smallerJpeg(object: PDFRawStream, jpeg: boolean, color: ImageColor, quality: number, scale: number) {
   const bytes = object.getContents();
-  const width = object.dict.lookupMaybe(PDFName.of("Width"), PDFNumber)?.asNumber() ?? 0;
-  const height = object.dict.lookupMaybe(PDFName.of("Height"), PDFNumber)?.asNumber() ?? 0;
+  const width = numberValue(object.dict, "Width") ?? 0;
+  const height = numberValue(object.dict, "Height") ?? 0;
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 ||
       width * height > (jpeg ? 64_000_000 : imagePixelLimit)) return null;
   const pixels = jpeg ? null : decodePixels(object, width, height, color);
@@ -179,6 +255,7 @@ export async function compressUploadPdf(file: File, target: number, signal: Abor
     throw new Error("This PDF is digitally signed. Compress an unsigned copy to preserve the signature on the original.");
   }
   onProgress?.({ round: 1, ratio: 0, bestBytes: file.size, targetBytes: target });
+  await dedupeStreams(pdf, signal);
   pruneUnusedObjects(pdf);
   await recompressStreams(pdf, signal);
   // Soft masks and stencil masks must stay greyscale and lossless, so they are never re-encoded.
@@ -193,19 +270,20 @@ export async function compressUploadPdf(file: File, target: number, signal: Abor
   const images = pdf.context.enumerateIndirectObjects().flatMap(([ref, object]) => {
     if (!(object instanceof PDFRawStream) || masks.has(ref)) return [];
     const { dict } = object;
-    const name = (key: string) => dict.get(PDFName.of(key))?.toString();
     // A soft mask or stencil mask can keep its own size, so the image beside it may shrink.
     // Colour-key masks, custom decode arrays and stencil images depend on exact samples and stay untouched.
     const specialDecoding = ["Decode", "ImageMask"].some((key) => dict.has(PDFName.of(key))) ||
       dict.lookup(PDFName.of("Mask")) instanceof PDFArray;
-    const jpeg = name("Filter") === "/DCTDecode";
-    const flate = name("Filter") === "/FlateDecode";
-    if (name("Subtype") !== "/Image" || (!jpeg && !flate) || name("BitsPerComponent") !== "8" ||
+    const filter = singleFilter(dict);
+    const jpeg = filter === "/DCTDecode";
+    const flate = filter === "/FlateDecode";
+    if (lookupName(dict, "Subtype") !== "/Image" || (!jpeg && !flate) || numberValue(dict, "BitsPerComponent") !== 8 ||
         specialDecoding || (jpeg && dict.has(PDFName.of("DecodeParms")))) return [];
     const color = colorSpaceInfo(pdf, dict.get(PDFName.of("ColorSpace")), jpeg);
     if (!color) return [];
     return [{ ref, object, jpeg, color }];
   });
+  const compressibleImages = images.length;
   const imageBytes = () => images.reduce((total, { ref }) => {
     const current = pdf.context.lookup(ref);
     return total + (current instanceof PDFRawStream ? current.getContentsSize() : 0);
@@ -213,13 +291,15 @@ export async function compressUploadPdf(file: File, target: number, signal: Abor
 
   let best = await pdf.save({ useObjectStreams: true });
   if (best.length <= target || !images.length) {
-    onProgress?.({ round: 1, ratio: 1, bestBytes: Math.min(file.size, best.length), targetBytes: target });
+    onProgress?.({ round: 1, ratio: 1, bestBytes: Math.min(file.size, best.length), targetBytes: target, compressibleImages });
   }
   let saved = best.length;
   let previousScale = 1;
   for (const [index, round] of rounds.entries()) {
     if (best.length <= target || !images.length) break;
-    const report = (ratio: number) => onProgress?.({ round: index + 1, ratio, bestBytes: Math.min(file.size, best.length), targetBytes: target });
+    const report = (ratio: number) => onProgress?.({
+      round: index + 1, ratio, bestBytes: Math.min(file.size, best.length), targetBytes: target, compressibleImages,
+    });
     const finalRound = index === rounds.length - 1;
     let scale = round.scale;
     report(0);
@@ -266,4 +346,38 @@ export async function compressUploadPdf(file: File, target: number, signal: Abor
   return best.length < file.size
     ? new File([new Uint8Array(best)], file.name.replace(/\.pdf$/i, "-compressed.pdf"), { type: "application/pdf" })
     : file;
+}
+
+// Development helper: logs which kinds of objects take up the file's size.
+export async function analyzePdf(file: File) {
+  const pdf = await PDFDocument.load(await file.arrayBuffer(), { updateMetadata: false });
+  const rows: Record<string, { count: number; bytes: number }> = {};
+  const add = (kind: string, bytes: number) => {
+    rows[kind] ??= { count: 0, bytes: 0 };
+    rows[kind].count += 1;
+    rows[kind].bytes += bytes;
+  };
+  const read = (dict: PDFDict, key: string) => lookupName(dict, key) ?? "-";
+
+  for (const [, object] of pdf.context.enumerateIndirectObjects()) {
+    if (!(object instanceof PDFRawStream)) continue;
+    const { dict } = object;
+    const size = object.getContentsSize();
+    const subtype = read(dict, "Subtype");
+    if (subtype === "/Image") {
+      const cs = dict.lookup(PDFName.of("ColorSpace"));
+      const csName = cs instanceof PDFArray ? cs.get(0)?.toString() : cs?.toString();
+      add(`image ${read(dict, "Filter")} ${csName} bpc=${read(dict, "BitsPerComponent")}`, size);
+    } else if (dict.has(PDFName.of("Length1")) || ["/Type1C", "/CIDFontType0C", "/OpenType"].includes(subtype)) {
+      add("font file", size);
+    } else {
+      add(`other ${read(dict, "Type")} ${read(dict, "Filter")}`, size);
+    }
+  }
+
+  console.table(
+    Object.entries(rows)
+      .sort((a, b) => b[1].bytes - a[1].bytes)
+      .map(([kind, v]) => ({ kind, count: v.count, MB: +(v.bytes / 1048576).toFixed(2) })),
+  );
 }
