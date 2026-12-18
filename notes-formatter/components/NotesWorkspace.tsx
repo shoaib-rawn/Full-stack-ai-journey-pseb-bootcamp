@@ -10,7 +10,8 @@ import DownloadNotes from "./DownloadNotes";
 import MyVision from "./MyVision";
 import ThemeToggle from "./ThemeToggle";
 import { splitText } from "../lib/passages";
-import { postWithRetry, retryDelay } from "../lib/ai-retry";
+import { retryDelay } from "../lib/ai-retry";
+import { clearWorkspaceDraft, loadWorkspaceDraft, saveWorkspaceDraft } from "../lib/workspace-draft";
 import { getFileDetails, maxDocumentUploadBytes, validateFile } from "../lib/files";
 import type { CompressionProgress } from "../lib/compress-upload-pdf";
 import type { FileDetails, Format, TextPreview } from "../lib/types";
@@ -60,6 +61,10 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
   const [draftMessage, setDraftMessage] = useState("");
   const [accountDraftLoading, setAccountDraftLoading] = useState(false);
   const [accountSignedIn, setAccountSignedIn] = useState(false);
+  const [accountName, setAccountName] = useState("");
+  const [workspaceRestored, setWorkspaceRestored] = useState(false);
+  const [resumeFormatting, setResumeFormatting] = useState(false);
+  const [partsSaved, setPartsSaved] = useState(0);
   const accountDraftId = useRef<string | null>(null);
   const [fallback, setFallback] = useState<{ url: string; name: string } | null>(null);
   useEffect(() => () => { if (fallback) URL.revokeObjectURL(fallback.url); }, [fallback]);
@@ -74,14 +79,22 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
     const controller = new AbortController();
     const requestedDraft = new URLSearchParams(window.location.search).get("draft");
     const version = selectionVersion.current;
-    async function restoreAccount() {
+    async function loadAccountName() {
       try {
-        if (!requestedDraft) {
-          const { authClient } = await import("../lib/account-client");
-          const session = await authClient.getSession();
-          if (!controller.signal.aborted) setAccountSignedIn(Boolean(session.data?.user));
-          return;
-        }
+        const { authClient } = await import("../lib/account-client");
+        const session = await authClient.getSession();
+        if (controller.signal.aborted) return;
+        const user = session.data?.user;
+        setAccountSignedIn(Boolean(user));
+        setAccountName(user ? (user.name?.trim() || user.email?.split("@")[0] || "") : "");
+      } catch {
+        // Name is optional; the app keeps working as a guest.
+      }
+    }
+    async function restoreAccount() {
+      void loadAccountName();
+      try {
+        if (!requestedDraft) return;
         setAccountDraftLoading(true);
         const response = await fetch(`/api/account?draft=${encodeURIComponent(requestedDraft)}`, {
           cache: "no-store", signal: controller.signal,
@@ -110,6 +123,69 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
     void restoreAccount();
     return () => controller.abort();
   }, [accountsEnabled]);
+
+  // Bring back unfinished work after visiting another page (e.g. account settings) or reopening the tab.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("draft")) { setWorkspaceRestored(true); return; }
+    let active = true;
+    const version = selectionVersion.current;
+    loadWorkspaceDraft().then((draft) => {
+      if (!active || !draft || version !== selectionVersion.current) return;
+      if (!draft.textPreview && !draft.formatted) return;
+      setFormat(draft.format);
+      setDetails(draft.details);
+      setTextPreview(draft.textPreview);
+      setSourceFile(draft.sourceFile);
+      setCompressedSource(draft.compressedSource);
+      setDraftSourceName(draft.draftSourceName);
+      setFormatted(draft.formatted);
+      setPreviousNotes(draft.previousNotes);
+      setPretty(draft.pretty);
+      completedParts.current = draft.completedParts ?? [];
+      setShowingPreview(Boolean(draft.formatted));
+      setPreviewUnread(Boolean(draft.textPreview && !draft.formatted));
+      if (draft.textPreview) showStatus("Source preview ready");
+      const unfinished = draft.wasFormatting && draft.textPreview && draft.format;
+      setDraftMessage(unfinished ? "Welcome back. Continuing formatting where it stopped…" : "Your unsaved work was restored.");
+      if (unfinished) setResumeFormatting(true);
+    }).catch(() => undefined).finally(() => { if (active) setWorkspaceRestored(true); });
+    return () => { active = false; };
+  }, []);
+
+  const latestSnapshot = useRef<Parameters<typeof saveWorkspaceDraft>[0] | null>(null);
+  useEffect(() => {
+    if (!workspaceRestored) return;
+    const empty = !textPreview && !formatted;
+    latestSnapshot.current = empty ? null : {
+      format, details, textPreview, sourceFile, compressedSource, draftSourceName, formatted, previousNotes, pretty,
+      completedParts: [...completedParts.current], wasFormatting: formatting,
+    };
+    const timer = setTimeout(() => {
+      const snapshot = latestSnapshot.current;
+      (snapshot ? saveWorkspaceDraft(snapshot) : clearWorkspaceDraft()).catch(() => undefined);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [workspaceRestored, format, details, textPreview, sourceFile, compressedSource, draftSourceName, formatted, previousNotes, pretty, formatting, partsSaved]);
+
+  useEffect(() => {
+    function flush() {
+      if (!workspaceRestored) return;
+      const snapshot = latestSnapshot.current;
+      (snapshot ? saveWorkspaceDraft(snapshot) : clearWorkspaceDraft()).catch(() => undefined);
+    }
+    window.addEventListener("pagehide", flush);
+    return () => window.removeEventListener("pagehide", flush);
+  }, [workspaceRestored]);
+
+  useEffect(() => {
+    if (!resumeFormatting || !textPreview || !format || formatRequest.current) return;
+    setResumeFormatting(false);
+    void formatNotes();
+  });
+
+  function saveWorkspaceSoon() {
+    setPartsSaved((count) => count + 1);
+  }
 
   function showStatus(message: string, error = false) {
     setStatus({ message, error });
@@ -276,6 +352,60 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
     setFormat(next);
   }
 
+  /**
+   * Formats one part and keeps retrying on its own, so one click finishes the whole file.
+   * Gemini's per-minute limit (429) and slow or flaky replies (500/502/504, network drops) are
+   * waited out automatically. Only the daily app limit or a real error stops the run.
+   */
+  async function formatPart(text: string, style: Format, label: string, index: number, total: number, signal: AbortSignal) {
+    const maxRateLimitWaits = 12;
+    const maxTransientRetries = 4;
+    let rateLimitWaits = 0;
+    let transientRetries = 0;
+    while (true) {
+      signal.throwIfAborted();
+      setProgress(total > 1 ? `Formatting part ${index + 1} of ${total}…` : "Formatting…");
+      let response: Response | null = null;
+      try {
+        response = await fetch("/api/format", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, format: style }), signal,
+        });
+      } catch (error) {
+        if (signal.aborted) throw error;
+      }
+      let waitSeconds = 0;
+      if (response?.status === 429 && !response.headers.has("X-NeatNotes-AI-Limit") && rateLimitWaits < maxRateLimitWaits) {
+        rateLimitWaits += 1;
+        waitSeconds = Math.min(retryDelay(response), 65);
+      } else if ((!response || [500, 502, 504].includes(response.status)) && transientRetries < maxTransientRetries) {
+        transientRetries += 1;
+        waitSeconds = 3 * transientRetries;
+      } else if (response) {
+        const data = await response.json().catch(() => ({}));
+        if (response.ok && isFormattedNotes(data.notes) && typeof data.mainIdea === "string" && data.mainIdea.trim()) {
+          return { notes: data.notes as FormattedNotes, mainIdea: data.mainIdea.trim() as string };
+        }
+        if (response.ok && transientRetries < maxTransientRetries) {
+          transientRetries += 1;
+          waitSeconds = 2;
+        } else {
+          throw new Error(`${label}: ${data.error || "Invalid formatting response."} Choose Format with AI to resume from this part.`);
+        }
+      } else {
+        throw new Error(`${label}: could not reach the server. Check your connection, then choose Format with AI to resume.`);
+      }
+      await response?.body?.cancel().catch(() => undefined);
+      for (let left = waitSeconds; left > 0; left -= 1) {
+        setProgress(`Part ${index + 1} of ${total} · Gemini busy, continuing in ${left}s…`);
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => { signal.removeEventListener("abort", stop); resolve(); }, 1000);
+          function stop() { clearTimeout(timer); reject(signal.reason); }
+          signal.addEventListener("abort", stop, { once: true });
+        });
+      }
+    }
+  }
+
   async function formatNotes() {
     if (!textPreview || !format || formatRequest.current) return;
     const request = new AbortController();
@@ -291,20 +421,10 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
         const label = `Part ${index + 1} of ${parts.length}`;
         let result = completedParts.current[index];
         if (!result) {
-          setProgress(`Formatting ${label.toLowerCase()}…`);
-          const response = await postWithRetry("/api/format", { text, format }, request.signal, (seconds) => {
-            setProgress(seconds ? `${label} · retrying in ${seconds}s` : `Retrying ${label.toLowerCase()}…`);
-          });
-          if (response.status === 429 && !response.headers.has("X-NeatNotes-AI-Limit")) {
-            throw new Error(`${label} paused at Gemini's usage limit. Try again in about ${retryDelay(response)} seconds to resume.`);
-          }
-          const data = await response.json();
-          if (!response.ok || !isFormattedNotes(data.notes) || typeof data.mainIdea !== "string" || !data.mainIdea.trim()) {
-            throw new Error(data.error || "Invalid formatting response.");
-          }
+          result = await formatPart(text, format, label, index, parts.length, request.signal);
           if (request.signal.aborted) return;
-          result = { notes: data.notes, mainIdea: data.mainIdea.trim() };
           completedParts.current[index] = result;
+          saveWorkspaceSoon();
         }
         if (parts.length === 1) notes.title = result.notes.title;
         mainIdeas.add(result.mainIdea);
@@ -419,6 +539,7 @@ export default function NotesWorkspace({ localDraftsEnabled, accountsEnabled }: 
     <div className="site-header-actions" id="site-header-actions" data-open={menuOpen}>
       <ThemeToggle />
       <MyVision />
+      {accountsEnabled && accountSignedIn && accountName && <span className="account-greeting" title={`Signed in as ${accountName}`}>Hi, {accountName}</span>}
       {accountsEnabled ? <a className="note-secondary" href="/account">{accountSignedIn ? "My notes & history" : "Sign in · My history"}</a> : <span className="demo-label">Demo</span>}
     </div>
   </header>
